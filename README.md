@@ -16,6 +16,20 @@ A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/T
 
 Each task is an ordinary text note, so you can write whatever you like in it.
 
+## Screenshots
+
+<img width="1820" height="976" alt="Task Manager Dashboard" src="https://github.com/user-attachments/assets/27996290-5e9a-4c51-88b5-aeb5f18c1adf" />
+
+The task manager dashboard showing the task tree. 
+
+<img width="1408" height="597" alt="Adding a new task" src="https://github.com/user-attachments/assets/cc054c9f-ca55-4e66-80dd-077eb1ffa011" />
+
+The task form for adding or editing a task.
+
+<img width="1432" height="411" alt="Tasks due today on the daily journal page" src="https://github.com/user-attachments/assets/6a57b49d-7cfe-4a46-8530-0ee99cb5a74b" />
+
+Tasks due in the near future are displayed at the top of the daily journal page.
+
 ## Requirements
 
 - Trilium Next. Tested on **0.108.1** only.
