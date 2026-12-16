@@ -7,7 +7,7 @@ A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/T
 ## Features
 
 - Create, complete, reopen, archive and delete tasks, with sub-tasks
-- Open, Waiting 5blocked) (with what you are waiting on) and Done states
+- Open, Waiting (blocked), with what you are waiting on, and Done states
 - Priority and impact from 1 to 5, colour-coded
 - Contexts (places) and tags with type-ahead
 - Due dates, with a collapsible **Due** panel
