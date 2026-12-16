@@ -20,7 +20,7 @@ Each task is an ordinary text note, so you can write whatever you like in it.
 
 - Trilium Next. Tested on **0.108.1** only.
 - **Backend script execution enabled** (see below).
-- A desktop app or desktop browser. Mobile has not been tested.
+- A desktop app or desktop browser. Mobile works tolerably well.
 
 ## Installation
 
