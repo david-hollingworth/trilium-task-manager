@@ -1,13 +1,13 @@
-# Task Manager for Trilium Next
+# A Task Manager for Trilium Next
 
-> **AI-generated code.** The code in this repository, and this README, were generated using AI (Anthropic's Claude), to the author's requirements. It has been checked against a simulated Trilium and by the author in normal use, but has had no independent code review. It runs backend scripts that create, change and delete notes, so read it before you run it and **back up your notes first**.
+> **AI-generated code.** The code in this repository was generated using AI (Anthropic's Claude), to the author's requirements. It has been checked against a simulated Trilium and by the author in normal use, but has had no independent code review. It runs backend scripts that create, change and delete notes, so read it before you run it and **back up your notes first**.
 
 A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/Trilium): one JavaScript file, a dashboard, and entries in your day notes.
 
 ## Features
 
 - Create, complete, reopen, archive and delete tasks, with sub-tasks
-- Open, Waiting (with what you are waiting on) and Done states
+- Open, Waiting 5blocked) (with what you are waiting on) and Done states
 - Priority and impact from 1 to 5, colour-coded
 - Contexts (places) and tags with type-ahead
 - Due dates, with a collapsible **Due** panel
@@ -18,7 +18,7 @@ Each task is an ordinary text note, so you can write whatever you like in it.
 
 ## Requirements
 
-- Trilium Next. Tested on **0.108.0** only.
+- Trilium Next. Tested on **0.108.1** only.
 - **Backend script execution enabled** (see below).
 - A desktop app or desktop browser. Mobile has not been tested.
 
@@ -40,15 +40,15 @@ Backend scripts have full access to the server. Enable this only if you trust ev
 
 ### 2. Create the script note
 
-1. Create a note called **Task Manager Script**.
-2. Set its type to **JS frontend**.
+1. Create a note called **Task Manager Script**. You can create this anywhere in the notes tree.
+2. Set its type to **Code - JavaSscript (Trilium frontend)**.
 3. Paste in the whole of `task-manager.js`.
-4. Add the label `#run=frontendStartup`.
+4. In the attributes panel add the label `#run=frontendStartup`.
 
 ### 3. Create the dashboard note
 
 1. Create a note called **Task Manager** and set its type to **Render Note**.
-2. Add the relation `~renderNote` pointing at **Task Manager Script**.
+2. In the attributes panel add the relation `~renderNote=@` and select your  **Task Manager Script**.
 3. Add the label `#tmRoot`. Use this label on one note only.
 
 The two attributes look like this:
@@ -63,7 +63,7 @@ Press **Ctrl+R**, then open **Task Manager**. A child note called **Tasks** is c
 
 ### Updating
 
-Replace the whole content of **Task Manager Script** with the new `task-manager.js` and press Ctrl+R. Your tasks are stored separately and are kept. Check the note's title before pasting: overwriting another script is easily done.
+Replace the whole content of the note **Task Manager Script** with the contents of `task-manager.js` and press Ctrl+R. Your tasks are stored separately. Check the note's title before pasting: overwriting another script is easily done.
 
 ## User guide
 
@@ -85,7 +85,7 @@ Start typing to see the ones already in use. Click one, or choose with the arrow
 
 ### Completing tasks
 
-Tick the box beside a task, or set **State** to **Done** in the form. The done date is today.
+Tick the box beside a task in the task tree, or set **State** to **Done** in the form. The done date is today.
 
 - If it has open sub-tasks, you are asked first. Confirming completes them with the same date.
 - Reopening a sub-task, or adding one, under a completed parent reopens the parent.
