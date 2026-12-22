@@ -1,5 +1,5 @@
 /*
- * Task Manager (v9) - a Trilium render-note dashboard.
+ * Task Manager (v10) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -25,6 +25,12 @@
  *   #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
  *   #tmContext  #tmTag  (lowercase, one label each, repeatable)   #tmArchived
  *   Repeats: #tmRule (JSON), #tmSeq (which occurrence), #tmNext (the copy it created)
+ *
+ * Views: the filters (tab, several contexts and tags, each with any/all, priority and impact
+ * compared with a level (= != > < >= <=), and a due-date filter:
+ * between two dates, in the next N days/weeks/months, or no due date) can be saved as
+ * named views. A view is a small note (#tmRole=view) in the Tasks book with its filters
+ * as JSON in the body; #tmDefault marks the one the dashboard opens on.
  */
 (function () {
   'use strict';
@@ -172,7 +178,47 @@
       walk(book(), null);
       return tasks;
     }
-    if (op === 'load') return { rootId: root.noteId, tasks: collect() };
+    // Saved views are small notes (tmRole=view) in the Tasks book; the filters are JSON in the body.
+    function views() {
+      return book().getChildNotes().filter(c => c.getLabelValue('tmRole') === 'view').map(c => {
+        let def = {};
+        try { def = JSON.parse(c.getContent() || '{}') || {}; } catch (e) { /* unreadable: opens with no filters */ }
+        return { id: c.noteId, name: c.title, def: def, isDefault: c.hasLabel('tmDefault') };
+      }).sort((a, b) => a.name.localeCompare(b.name));
+    }
+    const viewNote = id => { const v = id ? api.getNote(id) : null; return v && v.getLabelValue('tmRole') === 'view' ? v : null; };
+    if (op === 'load') return { rootId: root.noteId, tasks: collect(), views: views() };
+    if (op === 'saveView') {
+      const name = String(p.name || '').trim().slice(0, 100);
+      if (!name) return { error: 'name' };
+      let v = viewNote(p.id);
+      if (p.id && !v) return { error: 'gone' };
+      if (views().some(x => x.id !== p.id && x.name.toLowerCase() === name.toLowerCase())) return { error: 'exists' };
+      const body = JSON.stringify(p.def || {});
+      if (body.length > 5000) return { error: 'too big' };
+      if (!v) {
+        v = api.createNewNote({ parentNoteId: book().noteId, title: name, content: body, type: 'code', mime: 'application/json' }).note;
+        v.setLabel('tmRole', 'view');
+        v.setLabel('iconClass', 'bx bx-filter-alt');
+      } else {
+        if (v.title !== name) { v.title = name; v.save(); }
+        v.setContent(body);
+      }
+      return { ok: true, id: v.noteId };
+    }
+    if (op === 'deleteView') {
+      const v = viewNote(p.id);
+      if (!v) return { error: 'gone' };
+      v.deleteNote();
+      return { ok: true };
+    }
+    if (op === 'setDefaultView') {
+      const v = p.id ? viewNote(p.id) : null;
+      if (p.id && !v) return { error: 'gone' };
+      views().forEach(x => { const n = api.getNote(x.id); if (n && n.hasLabel('tmDefault')) n.removeLabel('tmDefault'); });
+      if (v) v.setLabel('tmDefault', '1');
+      return { ok: true };
+    }
 
     if (op === 'journal') {
       const tasks = collect();
@@ -375,6 +421,16 @@
 .tm .tm-lv4{background:#f08a24;color:#2b1500}
 .tm .tm-lv5{background:#d9363e;color:#fff}
 .tm select.tm-lv{padding:5px 8px}
+.tm-when{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.tm-tagbox{position:relative}
+.tm-tagpanel{position:absolute;z-index:20;top:calc(100% + 4px);left:0;width:260px;max-width:85vw;border:1px solid var(--main-border-color,#8886);border-radius:10px;background:var(--main-background-color,#fff);padding:8px;box-shadow:0 6px 20px #0004}
+.tm-tagpanel[hidden]{display:none}
+.tm-taglist{max-height:240px;overflow:auto}
+.tm .tm-check{display:flex;flex-direction:row;align-items:center;gap:8px;padding:3px 4px;border-radius:6px;cursor:pointer;color:inherit;font-size:1em}
+.tm .tm-check:hover{background:#8883}
+.tm .tm-check input{width:auto;margin:0}
+.tm-seg{display:flex;gap:4px;margin:8px 0 2px;flex-wrap:wrap;align-items:center}
+.tm-bad{color:#d9534f}
 @container (max-width:600px){.tm-task{flex-wrap:wrap}.tm-acts{width:100%}.tm-task{margin-left:0!important}}
 `;
 
@@ -460,15 +516,21 @@
     return;
   }
 
-  const state = { tasks: [], byId: new Map(), view: 'open', context: '', tag: '', search: '', form: null, ask: null, msg: '', rootId: null, error: null, loading: true, quick: '' };
+  const state = { tasks: [], byId: new Map(), view: 'open', contexts: [], contextMode: 'any', tags: [], tagMode: 'any', openPanel: '', due: { kind: 'any', from: '', to: '', n: 7, unit: 'days' }, pri: { op: '', v: 3 }, imp: { op: '', v: 3 }, search: '', views: [], viewId: '', viewForm: null, booted: false, form: null, ask: null, msg: '', rootId: null, error: null, loading: true, quick: '' };
   let root;
 
   async function load() {
     const r = await be('load');
     state.loading = false;
     if (r.error) { state.error = r.error; return; }
-    state.error = null; state.rootId = r.rootId; state.tasks = r.tasks;
+    state.error = null; state.rootId = r.rootId; state.tasks = r.tasks; state.views = r.views || [];
     state.byId = new Map(r.tasks.map(t => [t.id, t]));
+    if (state.viewId && !state.views.some(v => v.id === state.viewId)) state.viewId = '';
+    if (!state.booted) {   // the first load only: open on the default view, if there is one
+      state.booted = true;
+      const first = state.views.find(v => v.isDefault);
+      if (first) applyView(first);
+    }
   }
   async function act(op, payload, after) {
     try {
@@ -501,6 +563,198 @@
     (a.due || '9999').localeCompare(b.due || '9999') ||
     b.priority * b.impact - a.priority * a.impact || a.title.localeCompare(b.title);
 
+  /* ---- filters and saved views ---- */
+  const TABS = ['open', 'waiting', 'done', 'archived'];
+  const DUE_KINDS = ['any', 'between', 'next', 'none'];
+  const UNITS = ['days', 'weeks', 'months'];
+  const OPS = [['', 'any'], ['=', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['>=', '≥'], ['<=', '≤']];
+  const level = x => { x = x || {}; const op = OPS.some(o => o[0] && o[0] === x.op) ? x.op : ''; const v = Math.min(5, Math.max(1, parseInt(x.v, 10) || 3)); return op ? { op: op, v: v } : { op: '' }; };
+  const levelOk = (n, x) => !x.op || (x.op === '=' ? n === x.v : x.op === '!=' ? n !== x.v : x.op === '>' ? n > x.v : x.op === '<' ? n < x.v : x.op === '>=' ? n >= x.v : n <= x.v);
+  const isDay = s => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s);
+  const addDays = (s, n) => { const q = s.split('-').map(Number); return iso(new Date(q[0], q[1] - 1, q[2] + n)); };
+  const addMonths = (s, n) => {   // same day n months on, or the month's last day when it is shorter
+    const q = s.split('-').map(Number), first = new Date(q[0], q[1] - 1 + n, 1);
+    const len = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+    return iso(new Date(first.getFullYear(), first.getMonth(), Math.min(q[2], len)));
+  };
+  const spanN = d => Math.max(1, parseInt(d && d.n, 10) || 1);
+  const spanEnd = d => d.unit === 'months' ? addMonths(today(), spanN(d)) : addDays(today(), spanN(d) * (d.unit === 'weeks' ? 7 : 1));
+  // One shape for a set of filters, used for saving, applying and for telling whether a view was changed.
+  function cleanDef(def) {
+    def = def || {};
+    const d = def.due || {};
+    const kind = DUE_KINDS.includes(d.kind) ? d.kind : 'any';
+    const tags = Array.isArray(def.tags) ? def.tags.filter(x => typeof x === 'string' && x).sort() : [];
+    const contexts = Array.isArray(def.contexts) ? def.contexts.filter(x => typeof x === 'string' && x).sort()
+      : typeof def.context === 'string' && def.context ? [def.context] : [];   // a view saved with a single context
+    return {
+      tab: TABS.includes(def.tab) ? def.tab : 'open',
+      contexts: contexts, contextMode: contexts.length > 1 && def.contextMode === 'all' ? 'all' : 'any',
+      tags: tags, tagMode: tags.length > 1 && def.tagMode === 'all' ? 'all' : 'any',
+      due: kind === 'between' ? { kind: kind, from: isDay(d.from) ? d.from : '', to: isDay(d.to) ? d.to : '' }
+        : kind === 'next' ? { kind: kind, n: spanN(d), unit: UNITS.includes(d.unit) ? d.unit : 'days' } : { kind: kind },
+      pri: level(def.pri), imp: level(def.imp),
+      search: typeof def.search === 'string' ? def.search.trim() : ''
+    };
+  }
+  const currentDef = () => cleanDef({ tab: state.view, contexts: state.contexts, contextMode: state.contextMode, tags: state.tags, tagMode: state.tagMode, due: state.due, pri: state.pri, imp: state.imp, search: state.search });
+  function applyDef(def) {
+    const c = cleanDef(def);
+    state.view = c.tab; state.contexts = c.contexts; state.contextMode = c.contextMode; state.tags = c.tags; state.tagMode = c.tagMode;
+    state.due = Object.assign({ kind: 'any', from: '', to: '', n: 7, unit: 'days' }, c.due);
+    state.pri = Object.assign({ op: '', v: 3 }, c.pri); state.imp = Object.assign({ op: '', v: 3 }, c.imp);
+    state.search = c.search; state.openPanel = '';
+  }
+  const applyView = v => { applyDef(v.def); state.viewId = v.id; };
+  const resetFilters = () => { applyDef({}); state.viewId = ''; };
+  const chosenView = () => state.views.find(v => v.id === state.viewId) || null;
+  const isDirty = () => { const v = chosenView(); return !!v && JSON.stringify(currentDef()) !== JSON.stringify(cleanDef(v.def)); };
+  const filtering = () => !!(state.contexts.length || state.tags.length || state.due.kind !== 'any' || state.pri.op || state.imp.op || state.search);
+  // Within one filter you choose: a task needs any one of the ticked values (OR) or all of them (AND). Different filters always combine with AND.
+  const anyAll = (chosen, mode, have) => !chosen.length || (mode === 'all' ? chosen.every(x => have.includes(x)) : chosen.some(x => have.includes(x)));
+  const tagsOk = t => anyAll(state.tags, state.tagMode, t.tags);
+  const contextsOk = t => anyAll(state.contexts, state.contextMode, t.contexts);
+  function dueOk(t) {
+    const d = state.due;
+    if (d.kind === 'any') return true;
+    if (d.kind === 'none') return !t.due;
+    if (!t.due) return false;
+    if (d.kind === 'between') return (!d.from || t.due >= d.from) && (!d.to || t.due <= d.to);
+    return t.due >= today() && t.due <= spanEnd(d);
+  }
+  // New tasks start with the tags being filtered on: always for one tag, for several only when all are required.
+  const prefillOf = (list, mode) => list.length === 1 || (list.length > 1 && mode === 'all') ? list.slice() : [];
+  const prefillTags = () => prefillOf(state.tags, state.tagMode);
+  const prefillContexts = () => prefillOf(state.contexts, state.contextMode);
+  const hid = id => { const t = state.byId.get(id); return t && t.status !== 'done' && !matches(t) ? 'The current filters hide it.' : ''; };
+  const viewErr = code => code === 'exists' ? 'A view with that name already exists.' : code === 'name' ? 'Give the view a name.'
+    : code === 'gone' ? 'That view no longer exists.' : 'Something went wrong (' + code + ').';
+  async function viewRun(op, payload, message, after) {
+    try {
+      const r = await be(op, payload);
+      if (!r || r.error) return { error: viewErr(r && r.error) };
+      await load();
+      if (after) after(r);
+      state.msg = message;
+      return r;
+    } catch (e) { console.error(e); return { error: 'Error: ' + (e && e.message || e) }; }
+  }
+  const afterView = r => { if (r.error) state.msg = r.error; render(); };
+  async function submitViewForm() {
+    const f = state.viewForm, name = f.name.trim(), v = chosenView();
+    if (!name) { f.error = 'Give the view a name.'; return render(); }
+    if (f.busy) return;
+    f.busy = true;
+    const r = f.mode === 'rename'
+      ? await viewRun('saveView', { id: v.id, name: name, def: v.def }, 'Renamed the view to "' + name + '".')
+      : await viewRun('saveView', { name: name, def: currentDef() }, 'Saved the view "' + name + '".', x => { state.viewId = x.id; });
+    f.busy = false;
+    if (r.error) { f.error = r.error; return render(); }
+    state.viewForm = null; render();
+  }
+  function openViewForm(mode) {
+    const v = chosenView();
+    state.viewForm = { mode: mode, name: mode === 'rename' && v ? v.name : '', error: '', busy: false };
+    render();
+    const i = root.querySelector('.tm-viewform input'); if (i) { i.focus(); i.select(); }
+  }
+  const updateView = async () => { const v = chosenView(); if (v) afterView(await viewRun('saveView', { id: v.id, name: v.name, def: currentDef() }, 'Updated the view "' + v.name + '".')); };
+  const toggleDefault = async () => {
+    const v = chosenView(); if (!v) return;
+    const on = !v.isDefault;
+    afterView(await viewRun('setDefaultView', { id: on ? v.id : null }, on ? '"' + v.name + '" now opens when the dashboard starts.' : 'No default view: the dashboard opens on all tasks.'));
+  };
+  function deleteView() {
+    const v = chosenView(); if (!v) return;
+    state.ask = { text: 'Delete the view "' + v.name + '"? Your tasks are not affected.', yes: 'Delete view', danger: true,
+      go: async () => { state.ask = null; afterView(await viewRun('deleteView', { id: v.id }, 'Deleted the view "' + v.name + '".', () => { state.viewId = ''; })); } };
+    render();
+  }
+  function viewsBar() {
+    const v = chosenView(), f = state.viewForm;
+    const sel = h('select', { 'data-filter': 'view', title: 'Saved views', onchange: e => {
+        const x = state.views.find(y => y.id === e.target.value);
+        if (x) applyView(x); else resetFilters();
+        state.viewForm = null; state.msg = ''; render();
+      } },
+      h('option', { value: '' }, 'All tasks'), ...state.views.map(x => h('option', { value: x.id }, x.name + (x.isDefault ? ' ★' : ''))));
+    sel.value = state.viewId;
+    const btn = (label, fn, cls, title) => h('button', { type: 'button', class: 'tm-btn small ' + (cls || ''), title: title || '', onclick: fn }, label);
+    const bits = [h('span', { class: 'tm-note' }, 'View'), sel];
+    if (v && isDirty()) bits.push(h('span', { class: 'tm-chip soon' }, 'changed'), btn('Update view', updateView, 'primary', 'Save the current filters into "' + v.name + '"'));
+    if (!f) bits.push(btn('Save as new view…', () => openViewForm('new'), '', 'Save the current filters under a new name'));
+    if (v) bits.push(btn('Rename', () => openViewForm('rename')),
+      btn(v.isDefault ? '★ Default' : '☆ Make default', toggleDefault, '', v.isDefault ? 'Opens when the dashboard starts. Click to stop.' : 'Open this view when the dashboard starts'),
+      btn('Delete', deleteView, 'danger'));
+    if (v || filtering() || state.view !== 'open') bits.push(btn('Reset', () => { resetFilters(); state.viewForm = null; state.msg = ''; render(); }, '', 'Back to all open tasks'));
+    return h('div', { class: 'tm-viewsbar' }, h('div', { class: 'tm-row' }, ...bits),
+      f ? h('div', { class: 'tm-row tm-viewform' },
+        h('input', { class: 'tm-grow', 'aria-label': 'View name', placeholder: 'Name, for example Garden: May', value: f.name,
+          oninput: e => { f.name = e.target.value; f.error = ''; },
+          onkeydown: e => { if (e.key === 'Enter') submitViewForm(); else if (e.key === 'Escape') { state.viewForm = null; render(); } } }),
+        btn(f.mode === 'rename' ? 'Rename' : 'Save view', submitViewForm, 'primary'), btn('Cancel', () => { state.viewForm = null; render(); }),
+        f.error ? h('span', { class: 'tm-bad' }, f.error) : null) : null);
+  }
+  // A drop-down of tick boxes, used for both contexts and tags. Only one panel is open at a time.
+  function multiBox(key, noun, allLabel) {
+    const modeKey = key === 'tags' ? 'tagMode' : 'contextMode', open = state.openPanel === key, chosen = state[key];
+    const known = Array.from(new Set(state.tasks.flatMap(t => t[key]).concat(chosen))).sort();
+    const toggle = v => { state[key] = chosen.includes(v) ? chosen.filter(x => x !== v) : chosen.concat(v); render(); };
+    const seg = (mode, label) => h('button', { type: 'button', class: 'tm-btn small' + (state[modeKey] === mode ? ' sel' : ''), 'aria-pressed': String(state[modeKey] === mode),
+      onclick: () => { state[modeKey] = mode; render(); } }, label);
+    return h('div', { class: 'tm-tagbox', 'data-multi': key, onkeydown: e => { if (e.key === 'Escape' && state.openPanel === key) { state.openPanel = ''; render(); } } },
+      h('button', { type: 'button', class: 'tm-btn' + (chosen.length ? ' sel' : ''), 'aria-expanded': String(open), title: 'Filter by ' + noun,
+        onclick: () => { state.openPanel = state.openPanel === key ? '' : key; render(); } }, (chosen.length ? noun[0].toUpperCase() + noun.slice(1) + ' (' + chosen.length + ')' : allLabel) + ' ▾'),
+      h('div', { class: 'tm-tagpanel', hidden: !open },
+        h('div', { class: 'tm-taglist' }, ...(known.length ? known.map(v => h('label', { class: 'tm-check' },
+          h('input', { type: 'checkbox', checked: chosen.includes(v), onchange: () => toggle(v) }), v)) : [h('span', { class: 'tm-note' }, 'No ' + noun + ' yet.')])),
+        chosen.length > 1 ? h('div', { class: 'tm-seg' }, seg('any', 'Any of these'), seg('all', 'All of these')) : null,
+        chosen.length ? h('div', { class: 'tm-seg' }, h('button', { type: 'button', class: 'tm-btn small', onclick: () => { state[key] = []; render(); } }, 'Clear ' + noun)) : null));
+  }
+  function dueFilter() {
+    const d = state.due;
+    const live = fn => e => { fn(e.target.value); refreshBits(); };   // no full redraw, so typing is not interrupted
+    const kind = h('select', { 'data-filter': 'due', title: 'Filter by due date', onchange: e => { d.kind = e.target.value; render(); } },
+      ...[['any', 'Any due date'], ['between', 'Due between'], ['next', 'Due in the next'], ['none', 'No due date']].map(o => h('option', { value: o[0] }, o[1])));
+    kind.value = d.kind;
+    const bits = [kind];
+    if (d.kind === 'between') bits.push(h('input', { type: 'date', 'aria-label': 'Due from', 'data-due': 'from', value: d.from, oninput: live(x => { d.from = x; }) }),
+      h('span', { class: 'tm-note' }, 'and'), h('input', { type: 'date', 'aria-label': 'Due to', 'data-due': 'to', value: d.to, oninput: live(x => { d.to = x; }) }));
+    if (d.kind === 'next') {
+      const unit = h('select', { 'data-due': 'unit', 'aria-label': 'Unit', onchange: e => { d.unit = e.target.value; refreshBits(); } }, ...UNITS.map(u => h('option', { value: u }, u)));
+      unit.value = d.unit;
+      bits.push(h('input', { type: 'number', min: 1, class: 'tm-num', 'aria-label': 'How many', 'data-due': 'n', value: d.n, oninput: live(x => { d.n = x; }) }), unit);
+    }
+    return h('div', { class: 'tm-when' }, ...bits);
+  }
+  // Priority and impact: "any", or a comparison with a level from 1 to 5.
+  function levelFilter(key, name) {
+    const x = state[key];
+    const op = h('select', { 'data-filter': key + '-op', title: 'Filter by ' + name.toLowerCase(), onchange: e => { x.op = e.target.value; render(); } },
+      ...OPS.map(o => h('option', { value: o[0] }, o[0] ? name + ' ' + o[1] : name + ': any')));
+    op.value = x.op;
+    const bits = [op];
+    if (x.op) {
+      const v = h('select', { 'data-filter': key + '-v', class: 'tm-lv tm-lv' + x.v, 'aria-label': name + ' level', onchange: e => { x.v = Number(e.target.value); render(); } },
+        ...[1, 2, 3, 4, 5].map(n => h('option', { value: n }, n)));
+      v.value = String(x.v);
+      bits.push(v);
+    }
+    return h('div', { class: 'tm-when' }, ...bits);
+  }
+  function rangeNote() {
+    const d = state.due;
+    const text = d.kind === 'next' ? 'Showing tasks due from ' + nice(today()) + ' to ' + nice(spanEnd(d)) + '.'
+      : d.kind === 'between' && d.from && d.to && d.from > d.to ? 'The start date is after the end date, so nothing can match.'
+      : d.kind === 'between' && !d.from && !d.to ? 'Showing every task that has a due date. Choose a start and/or an end date.'
+      : d.kind === 'none' ? 'Showing only tasks with no due date.' : '';
+    return h('div', { class: 'tm-note tm-rangenote' }, text);
+  }
+  function refreshBits() {
+    const swap = (sel, fresh) => { const old = root.querySelector(sel); if (old) old.replaceWith(fresh); };
+    swap('.tm-viewsbar', viewsBar()); swap('.tm-rangenote', rangeNote()); swap('.tm-listwrap', listBox());
+  }
+
   /* ---- actions ---- */
   function complete(t) {
     const open = descendants(t.id).filter(c => c.status !== 'done');
@@ -520,7 +774,7 @@
   function openForm(t, parentId) {
     state.ask = null; state.msg = '';
     state.form = t ? { id: t.id, parentId: t.parent, title: t.title, status: t.status, waiting: t.waiting, due: t.due, priority: t.priority, impact: t.impact, contexts: t.contexts.slice(), tags: t.tags.slice(), typing: {}, rep: toFields(t.rule, t.due) }
-      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: state.context ? [state.context] : [], tags: state.tag ? [state.tag] : [], typing: {}, rep: toFields(null, '') };
+      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags(), typing: {}, rep: toFields(null, '') };
     render();
     const i = root.querySelector('.tm-form input'); if (i) { i.focus(); root.querySelector('.tm-form').scrollIntoView({ block: 'nearest' }); }
   }
@@ -550,7 +804,7 @@
             if (state.form === f) state.form = null;
             if (!f.id) state.quick = '';
             state.msg = [r.closed ? 'Also completed ' + plural(r.closed, 'sub-task') + '.' : reopenedMsg(r),
-              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', repeatMsg(r)].filter(Boolean).join(' ');
+              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', repeatMsg(r), hid(r.id)].filter(Boolean).join(' ');
             const note = await journal(true);
             if (note) state.msg = (state.msg + ' ' + note).trim();
           }
@@ -572,7 +826,8 @@
     const title = state.quick.trim();
     if (!title) return;
     state.quick = '';
-    act('save', { data: { title: title, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: state.context ? [state.context] : [], tags: state.tag ? [state.tag] : [] } })
+    act('save', { data: { title: title, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags() } },
+      () => state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
       .then(() => { const i = root.querySelector('.tm-quick'); if (i) i.focus(); });
   }
 
@@ -721,8 +976,8 @@
           t.status === 'waiting' ? h('span', { class: 'tm-note' }, ' (waiting: ' + (t.waiting || 'not said') + ')') : null)))))));
   }
   function matches(t) {
-    if (state.context && !t.contexts.includes(state.context)) return false;
-    if (state.tag && !t.tags.includes(state.tag)) return false;
+    if (!contextsOk(t)) return false;
+    if (!tagsOk(t) || !dueOk(t) || !levelOk(t.priority, state.pri) || !levelOk(t.impact, state.imp)) return false;
     if (state.search && !(t.title + ' ' + t.waiting).toLowerCase().includes(state.search.toLowerCase())) return false;
     if (state.view === 'archived') return hidden(t);
     if (hidden(t)) return false;
@@ -757,7 +1012,7 @@
     const shown = new Set();
     hits.forEach(id => { for (let x = state.byId.get(id); x; x = state.byId.get(x.parent)) shown.add(x.id); });
     // finished sub-tasks stay visible under their parent in the Open view
-    if (state.view === 'open' && !state.search && !state.context && !state.tag) {
+    if (state.view === 'open' && !filtering()) {
       state.tasks.forEach(t => { if (t.status === 'done' && !hidden(t) && shown.has(t.parent)) shown.add(t.id); });
     }
     const out = [];
@@ -766,20 +1021,16 @@
       walk(t.id, depth + 1);
     });
     walk(null, 0);
-    return out.length ? h('div', { class: 'tm-list' }, ...out) : h('div', { class: 'tm-note' }, state.tasks.length ? 'Nothing matches this view.' : 'No tasks yet. Type one above and press Enter.');
+    return out.length ? h('div', { class: 'tm-list' }, ...out) : h('div', { class: 'tm-note' }, state.tasks.length ? 'Nothing matches these filters.' : 'No tasks yet. Type one above and press Enter.');
   }
+  const listBox = () => h('div', { class: 'tm-listwrap' }, list());
   function render() {
+    const tl = root.querySelector('.tm-tagpanel:not([hidden]) .tm-taglist'), tlTop = tl ? tl.scrollTop : 0;
     const keep = document.activeElement && root.contains(document.activeElement) && document.activeElement.getAttribute('data-keep');
     const pos = keep ? document.activeElement.selectionStart : null;
     root.replaceChildren();
     if (state.loading) return root.appendChild(h('div', { class: 'tm-note' }, 'Loading...'));
     if (state.error) return root.appendChild(h('div', { class: 'tm-panel warn' }, 'Add the label #tmRoot to the Render Note that shows this dashboard, then press Ctrl+R.'));
-    const pick = (key, field, all) => {
-      const values = Array.from(new Set(state.tasks.flatMap(t => t[field]))).sort();
-      if (state[key] && !values.includes(state[key])) values.push(state[key]);
-      const s = h('select', { 'data-filter': key, onchange: e => { state[key] = e.target.value; render(); } }, h('option', { value: '' }, all), ...values.map(v => h('option', { value: v }, v)));
-      s.value = state[key]; return s;
-    };
     const count = v => state.tasks.filter(t => !hidden(t) && (v === 'open' ? t.status !== 'done' : t.status === v)).length;
     const tab = (v, label) => h('button', { class: 'tm-btn' + (state.view === v ? ' sel' : ''), 'data-view': v, onclick: () => { state.view = v; render(); } }, label);
     const parts = [
@@ -790,16 +1041,27 @@
       state.form ? formPanel(state.tasks) : null,
       state.msg ? h('div', { class: 'tm-note tm-msg' }, state.msg) : null,
       dueSection(),
+      viewsBar(),
       h('div', { class: 'tm-row' },
-        tab('open', 'Open (' + count('open') + ')'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived'),
-        h('span', { class: 'tm-sp' }),
-        pick('context', 'contexts', 'All contexts'), pick('tag', 'tags', 'All tags'),
+        tab('open', 'Open (' + count('open') + ')'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
+      h('div', { class: 'tm-row tm-filters' },
+        multiBox('contexts', 'contexts', 'All contexts'), multiBox('tags', 'tags', 'All tags'), dueFilter(), levelFilter('pri', 'Priority'), levelFilter('imp', 'Impact'),
         h('input', { 'data-keep': 'search', placeholder: 'Search', value: state.search, oninput: e => { state.search = e.target.value; render(); } })),
-      list()
+      rangeNote(),
+      listBox()
     ];
     parts.forEach(x => { if (x) root.appendChild(x); });
+    const tl2 = root.querySelector('.tm-tagpanel:not([hidden]) .tm-taglist'); if (tl2) tl2.scrollTop = tlTop;
+    const pn = root.querySelector('.tm-tagpanel:not([hidden])');   // keep the tag panel on screen on a narrow window
+    if (pn) { const over = pn.getBoundingClientRect().right - root.getBoundingClientRect().right; if (over > 0) pn.style.left = (-over) + 'px'; }
     if (keep) { const i = root.querySelector('[data-keep="' + keep + '"]'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } }
   }
+
+  const onDown = e => {
+    if (!root.isConnected) { document.removeEventListener('mousedown', onDown); return; }
+    if (state.openPanel && !e.target.closest('.tm-tagbox')) { state.openPanel = ''; root.querySelectorAll('.tm-tagpanel').forEach(q => { q.hidden = true; }); }
+  };
+  document.addEventListener('mousedown', onDown);
 
   /* ---- boot ---- */
   host.replaceChildren();
