@@ -1,5 +1,5 @@
 /*
- * Task Manager (v10) - a Trilium render-note dashboard.
+ * Task Manager (v11) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -22,7 +22,7 @@
  * Data model: one text note per task (write what you like in its body).
  * Sub-tasks are child notes of their parent task. Details are labels:
  *   #tmRole=task  #tmStatus=open|waiting|done  #tmWaiting="what it waits on"
- *   #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
+ *   #tmStart  #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
  *   #tmContext  #tmTag  (lowercase, one label each, repeatable)   #tmArchived
  *   Repeats: #tmRule (JSON), #tmSeq (which occurrence), #tmNext (the copy it created)
  *
@@ -129,10 +129,12 @@
 
     // A fresh, open copy of a task and its sub-tasks, with dates moved along by `shift` days.
     function copy(src, parent, due, shift, today) {
+      const start = src.getLabelValue('tmStart');
       const n = api.createNewNote({ parentNoteId: parent.noteId, title: src.title, content: src.getContent() || '', type: 'text' }).note;
       n.setLabel('tmRole', 'task'); n.setLabel('tmStatus', 'open'); n.setLabel('tmCreated', today);
       n.setLabel('tmAuto', '1'); n.setLabel('iconClass', 'bx bx-task');
       if (due) n.setLabel('tmDue', due);
+      if (start) n.setLabel('tmStart', plus(start, shift));
       ['tmPriority', 'tmImpact', 'tmRule', 'tmSeq'].forEach(k => { const v = src.getLabelValue(k); if (v) n.setLabel(k, v); });
       ['tmContext', 'tmTag'].forEach(k => src.getOwnedLabels(k).forEach(l => n.addLabel(k, l.value)));
       kids(src).filter(c => !c.hasLabel('tmArchived') && !superseded(c)).forEach(c => {
@@ -167,7 +169,7 @@
         };
         tasks.push({
           id: c.noteId, parent: parentId, title: c.title, status: statusOf(c),
-          waiting: c.getLabelValue('tmWaiting') || '', due: c.getLabelValue('tmDue') || '',
+          waiting: c.getLabelValue('tmWaiting') || '', start: c.getLabelValue('tmStart') || '', due: c.getLabelValue('tmDue') || '',
           priority: Number(c.getLabelValue('tmPriority')) || 3, impact: Number(c.getLabelValue('tmImpact')) || 3,
           created: c.getLabelValue('tmCreated') || '', done: c.getLabelValue('tmDone') || '',
           archived: c.hasLabel('tmArchived'), contexts: many('tmContext'), tags: many('tmTag'),
@@ -307,6 +309,7 @@
         setStatus(n, d.status, p.today);
       }
       const oldRule = fresh ? null : ruleOf(n), oldDue = fresh ? '' : (n.getLabelValue('tmDue') || '');
+      const start = d.start || '';
       let due = d.due, moved = '';
       if (d.status === 'waiting') n.setLabel('tmWaiting', d.waiting);
       if (d.status !== 'done') reopened = reopenAbove(n, p.today);
@@ -314,13 +317,14 @@
         const rule = Object.assign({}, d.rule);
         const shape = x => x ? JSON.stringify([x.unit, x.from, x.days, x.monthly, x.nth, x.wd]) : '';
         if (shape(oldRule) !== shape(rule)) {
-          const fit = firstFit(rule, due || p.today);
+          const fit = firstFit(rule, due || (start > p.today ? start : p.today));
           if (fit !== due) { due = fit; moved = fit; }
         }
         rule.day = oldRule && oldRule.day && due === oldDue ? oldRule.day : D(due).getUTCDate();
         n.setLabel('tmRule', JSON.stringify(rule));
         if (!n.getLabelValue('tmSeq')) n.setLabel('tmSeq', '1');
       } else n.removeLabel('tmRule');
+      if (start) n.setLabel('tmStart', start); else n.removeLabel('tmStart');
       if (due) n.setLabel('tmDue', due); else n.removeLabel('tmDue');
       n.setLabel('tmPriority', String(d.priority));
       n.setLabel('tmImpact', String(d.impact));
@@ -773,8 +777,8 @@
   }
   function openForm(t, parentId) {
     state.ask = null; state.msg = '';
-    state.form = t ? { id: t.id, parentId: t.parent, title: t.title, status: t.status, waiting: t.waiting, due: t.due, priority: t.priority, impact: t.impact, contexts: t.contexts.slice(), tags: t.tags.slice(), typing: {}, rep: toFields(t.rule, t.due) }
-      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags(), typing: {}, rep: toFields(null, '') };
+    state.form = t ? { id: t.id, parentId: t.parent, title: t.title, status: t.status, waiting: t.waiting, start: t.start, due: t.due, priority: t.priority, impact: t.impact, contexts: t.contexts.slice(), tags: t.tags.slice(), typing: {}, rep: toFields(t.rule, t.due) }
+      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags(), typing: {}, rep: toFields(null, '') };
     render();
     const i = root.querySelector('.tm-form input'); if (i) { i.focus(); root.querySelector('.tm-form').scrollIntoView({ block: 'nearest' }); }
   }
@@ -783,9 +787,10 @@
   function save() {
     const f = state.form;
     if (!f.title.trim()) { state.msg = 'A task needs a title.'; return render(); }
-    const data = { title: f.title.trim(), status: f.status, waiting: f.waiting.trim(), due: f.due, priority: Number(f.priority), impact: Number(f.impact), contexts: merge(f.contexts, f.typing.contexts), tags: merge(f.tags, f.typing.tags), rule: toRule(f.rep) };
+    const data = { title: f.title.trim(), status: f.status, waiting: f.waiting.trim(), start: f.start, due: f.due, priority: Number(f.priority), impact: Number(f.impact), contexts: merge(f.contexts, f.typing.contexts), tags: merge(f.tags, f.typing.tags), rule: toRule(f.rep) };
     const r0 = data.rule;
     const fail = msg => { f.error = msg; render(); };
+    if (data.start && data.due && data.start > data.due) return fail('The start date is after the due date.');
     if (r0 && f.rep.end === 'until' && !r0.until) return fail('Choose the date the repeats end.');
     const pattern = r0 && r0.from === 'due' && (r0.days.length || r0.monthly === 'nth');
     if (r0 && !data.due && !pattern) return fail('A repeating task needs a due date.');
@@ -826,7 +831,7 @@
     const title = state.quick.trim();
     if (!title) return;
     state.quick = '';
-    act('save', { data: { title: title, status: 'open', waiting: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags() } },
+    act('save', { data: { title: title, status: 'open', waiting: '', start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags() } },
       () => state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
       .then(() => { const i = root.querySelector('.tm-quick'); if (i) i.focus(); });
   }
@@ -935,6 +940,7 @@
       h('div', { class: 'tm-row' },
         h('label', {}, 'State', select('status', [['open', 'Open'], ['waiting', 'Waiting'], ['done', 'Done']], true)),
         f.status === 'waiting' ? h('label', { class: 'tm-grow' }, 'Waiting on', input('waiting', { placeholder: 'e.g. reply from the plumber' })) : null,
+        h('label', {}, 'Start', input('start', { type: 'date' })),
         h('label', {}, 'Due', input('due', { type: 'date' })),
         h('label', {}, 'Priority', select('priority', scale)),
         h('label', {}, 'Impact', select('impact', scale))),
@@ -947,6 +953,11 @@
         h('span', { class: 'tm-sp' }),
         t ? h('button', { class: 'tm-btn', title: 'Open the task note to write details (save your changes here first)', onclick: () => api.activateNote(t.id) }, 'Open note') : null,
         t ? h('button', { class: 'tm-btn danger', onclick: () => remove(t) }, 'Delete') : null));
+  }
+  function startChip(t) {
+    if (!t.start) return null;
+    const n = daysUntil(t.start);
+    return h('span', { class: 'tm-chip' }, (n < 0 ? 'Started ' : 'Starts ') + (n === 0 ? 'today' : n === 1 ? 'tomorrow' : nice(t.start)));
   }
   function dueChip(t) {
     if (!t.due) return null;
@@ -994,7 +1005,7 @@
         h('button', { class: 'tm-link tm-title', title: 'Edit', onclick: () => openForm(t) }, t.title),
         h('div', { class: 'tm-meta' },
           t.status === 'waiting' ? h('span', { class: 'tm-chip' }, 'Waiting on: ' + (t.waiting || 'not said')) : null,
-          dueChip(t),
+          startChip(t), dueChip(t),
           t.rule ? h('span', { class: 'tm-chip' }, '↻ ' + describe(t.rule) + (t.rule.count ? ' (no. ' + t.seq + ')' : '')) : null,
           h('span', { class: 'tm-lv tm-lv' + t.priority, title: 'Priority ' + t.priority }, 'P' + t.priority),
           h('span', { class: 'tm-lv tm-lv' + t.impact, title: 'Impact ' + t.impact }, 'I' + t.impact),
