@@ -1,16 +1,17 @@
-# A Task Manager for Trilium Next
+# Task Manager for Trilium Next
 
-> **AI-generated code.** The code in this repository was generated using AI (Anthropic's Claude), to the author's requirements. It has been checked against a simulated Trilium and by the author in normal use, but has had no independent code review. It runs backend scripts that create, change and delete notes, so read it before you run it and **back up your notes first**.
+> **AI-generated code.** The code in this repository, and this README, were generated using AI (Anthropic's Claude), to the author's requirements. It has been checked against a simulated Trilium and by the author in normal use, but has had no independent code review. It runs backend scripts that create, change and delete notes, so read it before you run it and **back up your notes first**.
 
 A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/Trilium): one JavaScript file, a dashboard, and entries in your day notes.
 
 ## Features
 
 - Create, complete, reopen, archive and delete tasks, with sub-tasks
-- Open, Waiting (blocked), with what you are waiting on, and Done states
+- Open, Waiting (with what you are waiting on) and Done states
 - Priority and impact from 1 to 5, colour-coded
 - Contexts (places) and tags with type-ahead
 - Due dates, with a collapsible **Due** panel
+- Filters by several contexts and tags, due date, priority and impact, which you can save as named **views**
 - Recurring tasks, including patterns such as "first Monday of the month"
 - "Tasks due" and "Task log" sections in your day notes
 
@@ -18,23 +19,29 @@ Each task is an ordinary text note, so you can write whatever you like in it.
 
 ## Screenshots
 
-<img width="1820" height="976" alt="Task Manager Dashboard" src="https://github.com/user-attachments/assets/27996290-5e9a-4c51-88b5-aeb5f18c1adf" />
+### The task manager dashboard showing the task tree. 
 
-The task manager dashboard showing the task tree. 
+<img width="2520" height="1746" alt="image" src="https://github.com/user-attachments/assets/79a09f97-1955-4c4e-b653-442aebc80354" />
+
+### The task form for adding or editing a task.
 
 <img width="1408" height="597" alt="Adding a new task" src="https://github.com/user-attachments/assets/cc054c9f-ca55-4e66-80dd-077eb1ffa011" />
 
-The task form for adding or editing a task.
+### Creating and using a named view
+
+<img width="2574" height="1035" alt="image" src="https://github.com/user-attachments/assets/a5ca8e43-bb0a-4a76-98f3-b522c4b157b6" />
+
+<img width="2504" height="872" alt="image" src="https://github.com/user-attachments/assets/df858ed0-38a7-4e02-8f9e-75b85a7aa5ab" />
+
+### Tasks due in the near future are displayed at the top of the daily journal page.
 
 <img width="1432" height="411" alt="Tasks due today on the daily journal page" src="https://github.com/user-attachments/assets/6a57b49d-7cfe-4a46-8530-0ee99cb5a74b" />
-
-Tasks due in the near future are displayed at the top of the daily journal page.
 
 ## Requirements
 
 - Trilium Next. Tested on **0.108.1** only.
 - **Backend script execution enabled** (see below).
-- A desktop app or desktop browser. Mobile works tolerably well.
+- A desktop app or desktop browser. Mobile has not been tested.
 
 ## Installation
 
@@ -54,15 +61,15 @@ Backend scripts have full access to the server. Enable this only if you trust ev
 
 ### 2. Create the script note
 
-1. Create a note called **Task Manager Script**. You can create this anywhere in the notes tree.
-2. Set its type to **Code - JavaSscript (Trilium frontend)**.
+1. Create a note called **Task Manager Script**.
+2. Set its type to **JS frontend**.
 3. Paste in the whole of `task-manager.js`.
-4. In the attributes panel add the label `#run=frontendStartup`.
+4. Add the label `#run=frontendStartup`.
 
 ### 3. Create the dashboard note
 
 1. Create a note called **Task Manager** and set its type to **Render Note**.
-2. In the attributes panel add the relation `~renderNote=@` and select your  **Task Manager Script**.
+2. Add the relation `~renderNote` pointing at **Task Manager Script**.
 3. Add the label `#tmRoot`. Use this label on one note only.
 
 The two attributes look like this:
@@ -77,7 +84,7 @@ Press **Ctrl+R**, then open **Task Manager**. A child note called **Tasks** is c
 
 ### Updating
 
-Replace the whole content of the note **Task Manager Script** with the contents of `task-manager.js` and press Ctrl+R. Your tasks are stored separately. Check the note's title before pasting: overwriting another script is easily done.
+Replace the whole content of **Task Manager Script** with the new `task-manager.js` and press Ctrl+R. Your tasks are stored separately and are kept. Check the note's title before pasting: overwriting another script is easily done.
 
 ## User guide
 
@@ -99,7 +106,7 @@ Start typing to see the ones already in use. Click one, or choose with the arrow
 
 ### Completing tasks
 
-Tick the box beside a task in the task tree, or set **State** to **Done** in the form. The done date is today.
+Tick the box beside a task, or set **State** to **Done** in the form. The done date is today.
 
 - If it has open sub-tasks, you are asked first. Confirming completes them with the same date.
 - Reopening a sub-task, or adding one, under a completed parent reopens the parent.
@@ -116,7 +123,31 @@ Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still 
 
 ### Finding tasks
 
-Use the **Open**, **Waiting**, **Done** and **Archived** tabs, the context and tag drop-downs, and the search box. Search looks at titles and "waiting on" text, not note bodies. **Open** includes waiting tasks.
+Use the **Open**, **Waiting**, **Done** and **Archived** tabs and the filters beneath them. **Open** includes waiting tasks. Search looks at titles and "waiting on" text, not note bodies.
+
+| Filter | How it works |
+|---|---|
+| Contexts | Tick one or more. With two or more, choose **Any of these** or **All of these**. |
+| Tags | The same: tick one or more, then **Any of these** or **All of these**. |
+| Due date | **Due between** two dates (either may be left blank), **Due in the next** N days, weeks or months, or **No due date**. |
+| Priority, Impact | Each is **any**, or a comparison with a level from 1 to 5: `=`, `≠`, `>`, `<`, `≥` or `≤`. Use both together, for example Priority ≥ 4 and Impact ≤ 2. |
+
+- **Any of these** means a task needs at least one of the ticked values (OR). **All of these** means it needs every one (AND). The choice is made separately for contexts and for tags, and is shown only once two or more are ticked. Different filters always combine with AND: a context, a tag, a due-date range and a priority level must all match.
+- "Due in the next" runs from today to today plus N, inclusive, and does not include overdue tasks. A note under the filters shows the dates it is using.
+- Any due-date filter other than "Any" hides tasks that have no due date, except **No due date**, which shows only those.
+- The filters apply to each task, sub-tasks included. A sub-task that matches is shown under its parent; if the parent does not match, it is shown greyed out for context.
+- When a context or tag filter is on, a new task starts with those contexts or tags: always with one, and with several only when **All of these** is chosen. If the due-date filter would hide a new task, you are told.
+
+### Saved views
+
+A view is the current tab and filters (including priority and impact) under a name, such as "Garden: next month". Use the **View** drop-down above the tabs.
+
+- **Save as new view…** names the current filters. Names must be unique.
+- Choosing a view applies it. If you then change a filter, it is marked **changed**; press **Update view** to keep the change, or choose another view or **Reset** to drop it.
+- **Rename**, **Delete** (the tasks are not touched) and **Make default**. The default view opens when the dashboard starts, shown with a star.
+- **Reset** returns to all open tasks.
+
+Relative ranges are worked out each time you use the view, so "next 2 weeks" always means from today. Views are stored as small notes (label `#tmRole=view`) in the **Tasks** book, so they appear on every device that uses the same Trilium and in your backups. Do not rename or move them by hand; use the dashboard.
 
 ### The Due panel
 
@@ -154,12 +185,12 @@ Creating or completing a task will create today's note if necessary; a due list 
 
 ## Data
 
-Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmDue`, `#tmRule`). Nothing is sent outside your Trilium instance.
+Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmDue`, `#tmRule`). Saved views are notes with `#tmRole=view` and the filters as JSON in the body; `#tmDefault` marks the default. Nothing is sent outside your Trilium instance.
 
 ## Known limitations
 
 - A completion cannot be backdated.
-- The context and tag filters take one value each.
+- Due-date filters look only at the due date, not at the done or created date.
 - A sub-task once failed to save for reasons never identified. The form now stays open and shows the error if a save fails.
 
 ## Licence
