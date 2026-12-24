@@ -10,6 +10,8 @@ A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/T
 - Open, Waiting (with what you are waiting on) and Done states
 - Priority and impact from 1 to 5, colour-coded
 - Contexts (places) and tags with type-ahead
+- Optional start dates
+- A star for the next action in each project
 - Due dates, with a collapsible **Due** panel
 - Filters by several contexts and tags, due date, priority and impact, which you can save as named **views**
 - Recurring tasks, including patterns such as "first Monday of the month"
@@ -21,11 +23,11 @@ Each task is an ordinary text note, so you can write whatever you like in it.
 
 ### The task manager dashboard showing the task tree. 
 
-<img width="2520" height="1746" alt="image" src="https://github.com/user-attachments/assets/79a09f97-1955-4c4e-b653-442aebc80354" />
+<img width="2598" height="1778" alt="image" src="https://github.com/user-attachments/assets/e6d8a137-8cf3-401a-8a66-8f43e17a00db" />
 
 ### The task form for adding or editing a task.
 
-<img width="1408" height="597" alt="Adding a new task" src="https://github.com/user-attachments/assets/cc054c9f-ca55-4e66-80dd-077eb1ffa011" />
+<img width="2322" height="852" alt="image" src="https://github.com/user-attachments/assets/392401e2-356b-487f-bcf8-3868dcc12ddc" />
 
 ### Creating and using a named view
 
@@ -80,7 +82,7 @@ The two attributes look like this:
  
 ### 4. Reload
  
-Press **Ctrl+R**, then open **Task Manager**. A child note called **Tasks** is created to hold your tasks.
+Press **Ctrl+R**, then open **Task Manager**. A child note called **Tasks** is created to hold your tasks. A second, **Views**, is added when you save your first view.
  
 ### Updating
  
@@ -102,7 +104,7 @@ Click a task's title. **Open note** (in the form) takes you to the task's note f
  
 ### Start and due dates
  
-Both are optional, and a task can have either on its own. The start date cannot be after the due date. It is shown on the task as "Starts" or "Started"; it does not hide the task before that day, change the sort order or affect the day note.
+Both are optional, and a task can have either on its own. The start date cannot be after the due date. It is shown on the task as "Starts" or "Started"; it decides whether the task appears under the **Active** tab, but does not change the sort order or affect the day note.
  
 When a task repeats, the start date moves by the same number of days as the due date, so the gap between them stays the same.
  
@@ -118,6 +120,14 @@ Tick the box beside a task, or set **State** to **Done** in the form. The done d
 - Reopening a sub-task, or adding one, under a completed parent reopens the parent.
 - Click the tick again to reopen a task.
  
+### Next actions
+ 
+Click the star on a task, or tick **Next action** in the form, to mark it as the next thing to do. Click again to remove it.
+ 
+- Each parent task has at most one starred sub-task: starring another moves the star. Top-level tasks can each have their own.
+- Completing or archiving a task clears its star. The next copy of a repeating task starts without one.
+- If a starred sub-task is completed, archived or deleted while others remain open, you are asked to choose the next one. **Not now** dismisses the question.
+ 
 ### Waiting
  
 Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still appear as due.
@@ -129,15 +139,21 @@ Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still 
  
 ### Finding tasks
  
-Use the **Open**, **Waiting**, **Done** and **Archived** tabs and the filters beneath them. **Open** includes waiting tasks. Search looks at titles and "waiting on" text, not note bodies.
+Use the **Open**, **Active**, **Waiting**, **Done** and **Archived** tabs and the filters beneath them.
+ 
+- **Open** is everything unfinished, including waiting tasks and those that have not started.
+- **Active** is what you could work on now: open, not waiting, and with a start date of today or earlier, or no start date. A sub-task with no start date uses that of the nearest task above it. A sub-task of a waiting task can still be active.
+ 
+Search looks at titles and "waiting on" text, not note bodies.
  
 | Filter | How it works |
 |---|---|
 | Contexts | Tick one or more. With two or more, choose **Any of these** or **All of these**. |
 | Tags | The same: tick one or more, then **Any of these** or **All of these**. |
-| Due date | **Due between** two dates (either may be left blank), **Due in the next** N days, weeks or months, or **No due date**. |
+| Due date | **Overdue** (unfinished and due before today), **Due between** two dates (either may be left blank), **Due in the next** N days, weeks or months, or **No due date**. |
 | Priority, Impact | Each is **any**, or a comparison with a level from 1 to 5: `=`, `≠`, `>`, `<`, `≥` or `≤`. Use both together, for example Priority ≥ 4 and Impact ≤ 2. |
  
+- **★ Next actions** shows only starred tasks. With the **Active** tab, it leaves out those that are waiting or have not started.
 - **Any of these** means a task needs at least one of the ticked values (OR). **All of these** means it needs every one (AND). The choice is made separately for contexts and for tags, and is shown only once two or more are ticked. Different filters always combine with AND: a context, a tag, a due-date range and a priority level must all match.
 - "Due in the next" runs from today to today plus N, inclusive, and does not include overdue tasks. A note under the filters shows the dates it is using.
 - Any due-date filter other than "Any" hides tasks that have no due date, except **No due date**, which shows only those.
@@ -153,7 +169,7 @@ A view is the current tab and filters (including priority and impact) under a na
 - **Rename**, **Delete** (the tasks are not touched) and **Make default**. The default view opens when the dashboard starts, shown with a star.
 - **Reset** returns to all open tasks.
  
-Relative ranges are worked out each time you use the view, so "next 2 weeks" always means from today. Views are stored as small notes (label `#tmRole=view`) in the **Tasks** book, so they appear on every device that uses the same Trilium and in your backups. Do not rename or move them by hand; use the dashboard.
+Relative ranges are worked out each time you use the view, so "next 2 weeks" always means from today. Views are stored as small notes (label `#tmRole=view`) in a **Views** note beside **Tasks**, so they appear on every device that uses the same Trilium and in your backups. Do not rename or move them by hand; use the dashboard.
  
 ### The Due panel
  
@@ -191,7 +207,7 @@ Creating or completing a task will create today's note if necessary; a due list 
  
 ## Data
  
-Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmStart`, `#tmDue`, `#tmRule`). Saved views are notes with `#tmRole=view` and the filters as JSON in the body; `#tmDefault` marks the default. Nothing is sent outside your Trilium instance.
+Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmStart`, `#tmDue`, `#tmStar`, `#tmRule`). Saved views are notes with `#tmRole=view` and the filters as JSON in the body; `#tmDefault` marks the default. Nothing is sent outside your Trilium instance.
  
 ## Known limitations
  
