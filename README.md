@@ -7,11 +7,11 @@ A task manager that lives inside [Trilium Next](https://github.com/TriliumNext/T
 ## Features
 
 - Create, complete, reopen, archive and delete tasks, with sub-tasks
-- Open, Waiting (with what you are waiting on) and Done states
+- Not started, In progress, Waiting (with what you are waiting on) and Done states
 - Priority and impact from 1 to 5, colour-coded
 - Contexts (places) and tags with type-ahead
 - Optional start dates
-- A star for the next action in each project
+- An arrow marking the next action in each project
 - Due dates, with a collapsible **Due** panel
 - Filters by several contexts and tags, due date, priority and impact, which you can save as named **views**
 - Recurring tasks, including patterns such as "first Monday of the month"
@@ -97,6 +97,12 @@ Replace the whole content of **Task Manager Script** with the new `task-manager.
 - **+ Sub-task:** adds a task beneath another one.
  
 Priority and impact default to 3; **5 is highest**. Tasks are ordered by due date, then by priority × impact.
+ 
+### Folding sub-tasks
+ 
+Click the triangle beside a task to hide or show its sub-tasks. While they are hidden, the row says how many there are. **Expand all** and **Collapse all** above the list do every task at once.
+ 
+Each browser or device remembers what you closed. While a filter or search is on, everything starts open so that no match is hidden; anything you close then stays closed only until the filters change. Adding a sub-task opens the tasks above it.
  
 ### Editing
  
