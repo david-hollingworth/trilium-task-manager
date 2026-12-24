@@ -122,11 +122,11 @@ Tick the box beside a task, or set **State** to **Done** in the form. The done d
  
 ### Next actions
  
-Click the star on a task, or tick **Next action** in the form, to mark it as the next thing to do. Click again to remove it.
+Click the arrow (**➤**) on a task, or tick **Next action** in the form, to mark it as the next thing to do. The arrow turns green. Click again to remove the mark.
  
-- Each parent task has at most one starred sub-task: starring another moves the star. Top-level tasks can each have their own.
-- Completing or archiving a task clears its star. The next copy of a repeating task starts without one.
-- If a starred sub-task is completed, archived or deleted while others remain open, you are asked to choose the next one. **Not now** dismisses the question.
+- Each parent task has at most one sub-task marked: marking another moves the arrow. Top-level tasks can each have their own.
+- Completing or archiving a task clears its mark. The next copy of a repeating task starts without one.
+- If a marked sub-task is completed, archived or deleted while others remain open, you are asked to choose the next one. **Not now** dismisses the question.
  
 ### In progress and waiting
  
@@ -162,7 +162,7 @@ Search looks at titles and "waiting on" text, not note bodies.
 | Due date | **Overdue** (unfinished and due before today), **Due between** two dates (either may be left blank), **Due in the next** N days, weeks or months, or **No due date**. |
 | Priority, Impact | Each is **any**, or a comparison with a level from 1 to 5: `=`, `≠`, `>`, `<`, `≥` or `≤`. Use both together, for example Priority ≥ 4 and Impact ≤ 2. |
  
-- **★ Next actions** shows only starred tasks. With the **Active** tab, it leaves out those that are waiting or have not started.
+- **➤ Next actions** shows only tasks marked as next actions. With the **Active** tab, it leaves out those that are waiting or have not started.
 - **Any of these** means a task needs at least one of the ticked values (OR). **All of these** means it needs every one (AND). The choice is made separately for contexts and for tags, and is shown only once two or more are ticked. Different filters always combine with AND: a context, a tag, a due-date range and a priority level must all match.
 - "Due in the next" runs from today to today plus N, inclusive, and does not include overdue tasks. A note under the filters shows the dates it is using.
 - Any due-date filter other than "Any" hides tasks that have no due date, except **No due date**, which shows only those.
