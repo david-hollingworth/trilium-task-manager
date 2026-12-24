@@ -1,5 +1,5 @@
 /*
- * Task Manager (v17) - a Trilium render-note dashboard.
+ * Task Manager (v18) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -25,7 +25,7 @@
  *   #tmBegun  (the day it was first set to In progress; kept while waiting)
  *   #tmStart  #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
  *   #tmContext  #tmTag  (lowercase, one label each, repeatable)   #tmArchived
- *   #tmStar  (next action: one per parent; top-level tasks may each have one)
+ *   #tmStar  (next action, shown as an arrow: one per parent; top-level tasks may each have one)
  *   Repeats: #tmRule (JSON), #tmSeq (which occurrence), #tmNext (the copy it created)
  *
  * Views: the filters (tab, several contexts and tags, each with any/all, priority and impact
@@ -470,8 +470,8 @@
 .tm-star{flex:none;background:none;border:0;padding:0 2px;font-size:1.25em;line-height:1;color:#8888;cursor:pointer}
 .tm-star.gap{visibility:hidden}
 .tm-form .tm-check{align-self:flex-end;padding-bottom:6px}
-.tm-star:hover{color:#f5b301}
-.tm-star.on{color:#f5b301}
+.tm-star:hover{color:#35c46f}
+.tm-star.on{color:#35c46f}
 .tm-tick:hover{border-color:#2e9e5b}
 .tm-task.done .tm-tick{background:#2e9e5b;border-color:#2e9e5b}
 .tm-main{flex:1;min-width:0}
@@ -630,14 +630,14 @@
   }
   const begunMsg = r => r.begunAbove ? 'Marked ' + plural(r.begunAbove, 'parent task') + ' as In progress.' : '';
   const start = t => act('start', { id: t.id }, r => ((t.status === 'waiting' ? 'Resumed "' + t.title + '": ' + (r.status === 'progress' ? 'In progress' : 'Not started') + '. ' : 'Started "' + t.title + '". ') + begunMsg(r)).trim());
-  const starMsg = r => r.starFrom ? 'The star moved from "' + r.starFrom + '".' : '';
+  const starMsg = r => r.starFrom ? 'The next action was "' + r.starFrom + '"; the arrow has moved here.' : '';
   const star = (t, on) => act('star', { id: t.id, on: on }, starMsg);
   function stallPanel() {
     if (!state.stall || !needsStar(state.stall)) { state.stall = null; return null; }
     return h('div', { class: 'tm-panel tm-stall' },
       h('div', {}, '"' + state.byId.get(state.stall).title + '" has no next action. Choose one:'),
       h('div', { class: 'tm-row' },
-        ...candidates(state.stall).map(c => h('button', { class: 'tm-btn', onclick: () => star(c, true) }, '☆ ' + c.title + (c.status === 'waiting' ? ' (waiting)' : c.status === 'progress' ? ' (in progress)' : ''))),
+        ...candidates(state.stall).map(c => h('button', { class: 'tm-btn', onclick: () => star(c, true) }, '➤ ' + c.title + (c.status === 'waiting' ? ' (waiting)' : c.status === 'progress' ? ' (in progress)' : ''))),
         h('button', { class: 'tm-btn small', onclick: () => { state.stall = null; render(); } }, 'Not now')));
   }
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -929,7 +929,7 @@
     if (!title) return;
     state.quick = '';
     act('save', { data: { title: title, status: 'open', waiting: '', start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags() } },
-      () => state.star ? 'Added. It has no star, so the Next actions filter hides it.' : state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
+      () => state.star ? 'Added. It is not marked as a next action, so the Next actions filter hides it.' : state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
       .then(() => { const i = root.querySelector('.tm-quick'); if (i) i.focus(); });
   }
 
@@ -1041,8 +1041,8 @@
         h('label', {}, 'Due', input('due', { type: 'date' })),
         h('label', {}, 'Priority', select('priority', scale)),
         h('label', {}, 'Impact', select('impact', scale)),
-        f.status === 'done' ? null : h('label', { class: 'tm-check', title: 'One per parent task: choosing this one takes the star from its neighbours' },
-          h('input', { type: 'checkbox', 'data-f': 'star', checked: f.star, onchange: e => { f.star = e.target.checked; } }), '★ Next action')),
+        f.status === 'done' ? null : h('label', { class: 'tm-check', title: 'One per parent task: choosing this one takes the arrow from its neighbours' },
+          h('input', { type: 'checkbox', 'data-f': 'star', checked: f.star, onchange: e => { f.star = e.target.checked; } }), '➤ Next action')),
       repeatFields(f),
       h('div', { class: 'tm-row tm-pickers' }, picker('contexts', 'Contexts', all), picker('tags', 'Tags', all)),
       f.error ? h('div', { class: 'tm-error', role: 'alert' }, f.error) : null,
@@ -1104,7 +1104,7 @@
     // not the bare word "progress": Trilium's Bootstrap styles squash anything with that class into a thin bar
     return h('div', { class: 'tm-task ' + (t.status === 'progress' ? 'begun' : t.status) + (matched ? '' : ' context'), style: 'margin-left:' + Math.min(depth, 5) * 26 + 'px', 'data-id': t.id },
       h('button', { class: 'tm-tick', title: done ? 'Reopen' : 'Complete', disabled: arch, onclick: () => done ? act('reopen', { id: t.id }, reopenedMsg) : complete(t) }, done ? '✓' : ''),
-      arch ? null : done ? h('span', { class: 'tm-star gap', 'aria-hidden': 'true' }, '☆') : h('button', { class: 'tm-star' + (t.star ? ' on' : ''), 'aria-pressed': String(t.star), title: t.star ? 'Next action. Click to remove the star.' : 'Make this the next action', onclick: () => star(t, !t.star) }, t.star ? '★' : '☆'),
+      arch ? null : done ? h('span', { class: 'tm-star gap', 'aria-hidden': 'true' }, '➤') : h('button', { class: 'tm-star' + (t.star ? ' on' : ''), 'aria-pressed': String(t.star), title: t.star ? 'Next action. Click to remove the arrow.' : 'Make this the next action', onclick: () => star(t, !t.star) }, '➤'),
       h('div', { class: 'tm-main' },
         h('button', { class: 'tm-link tm-title', title: 'Edit', onclick: () => openForm(t) }, t.title),
         h('div', { class: 'tm-meta' },
@@ -1163,7 +1163,7 @@
         tab('open', 'Open (' + count('open') + ')'), tab('active', 'Active (' + count('active') + ')', 'What you could work on now: in progress, or free to start'), tab('progress', 'In progress (' + count('progress') + ')'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
       h('div', { class: 'tm-row tm-filters' },
         multiBox('contexts', 'contexts', 'All contexts'), multiBox('tags', 'tags', 'All tags'), dueFilter(), levelFilter('pri', 'Priority'), levelFilter('imp', 'Impact'),
-        h('button', { type: 'button', class: 'tm-btn' + (state.star ? ' sel' : ''), 'data-filter': 'star', 'aria-pressed': String(state.star), title: 'Show only next actions', onclick: () => { state.star = !state.star; render(); } }, '★ Next actions'),
+        h('button', { type: 'button', class: 'tm-btn' + (state.star ? ' sel' : ''), 'data-filter': 'star', 'aria-pressed': String(state.star), title: 'Show only next actions', onclick: () => { state.star = !state.star; render(); } }, '➤ Next actions'),
         h('input', { 'data-keep': 'search', placeholder: 'Search', value: state.search, oninput: e => { state.search = e.target.value; render(); } })),
       rangeNote(),
       listBox()
