@@ -23,7 +23,7 @@ Each task is an ordinary text note, so you can write whatever you like in it.
 
 ### The task manager dashboard showing the task tree. 
 
-<img width="2598" height="1778" alt="image" src="https://github.com/user-attachments/assets/e6d8a137-8cf3-401a-8a66-8f43e17a00db" />
+<img width="2608" height="1724" alt="image" src="https://github.com/user-attachments/assets/7cd5bd04-0044-480a-9b04-7a3f72f1d01e" />
 
 ### The task form for adding or editing a task.
 
