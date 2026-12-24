@@ -1,5 +1,5 @@
 /*
- * Task Manager (v11) - a Trilium render-note dashboard.
+ * Task Manager (v15) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -24,12 +24,13 @@
  *   #tmRole=task  #tmStatus=open|waiting|done  #tmWaiting="what it waits on"
  *   #tmStart  #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
  *   #tmContext  #tmTag  (lowercase, one label each, repeatable)   #tmArchived
+ *   #tmStar  (next action: one per parent; top-level tasks may each have one)
  *   Repeats: #tmRule (JSON), #tmSeq (which occurrence), #tmNext (the copy it created)
  *
  * Views: the filters (tab, several contexts and tags, each with any/all, priority and impact
  * compared with a level (= != > < >= <=), and a due-date filter:
- * between two dates, in the next N days/weeks/months, or no due date) can be saved as
- * named views. A view is a small note (#tmRole=view) in the Tasks book with its filters
+ * between two dates, in the next N days/weeks/months, overdue, or no due date) can be saved as
+ * named views. A view is a small note (#tmRole=view) in the Views book, beside the Tasks book, with its filters
  * as JSON in the body; #tmDefault marks the one the dashboard opens on.
  */
 (function () {
@@ -63,6 +64,16 @@
       n.setLabel('tmStatus', status);
       if (status === 'done') n.setLabel('tmDone', today); else n.removeLabel('tmDone');
       if (status !== 'waiting') n.removeLabel('tmWaiting');
+      if (status === 'done') n.removeLabel('tmStar');
+    }
+    // Mark a task as the next action. Among sub-tasks of one parent the star moves; returns the title it left.
+    function setStar(n, on) {
+      let from = '';
+      if (!on) { n.removeLabel('tmStar'); return from; }
+      const parent = parentTask(n);
+      if (parent) kids(parent).forEach(c => { if (c.noteId !== n.noteId && c.hasLabel('tmStar')) { c.removeLabel('tmStar'); from = c.title; } });
+      n.setLabel('tmStar', '1');
+      return from;
     }
     // A finished parent cannot hold unfinished work, so reopen any done ancestors.
     function reopenAbove(n, today) {
@@ -172,7 +183,7 @@
           waiting: c.getLabelValue('tmWaiting') || '', start: c.getLabelValue('tmStart') || '', due: c.getLabelValue('tmDue') || '',
           priority: Number(c.getLabelValue('tmPriority')) || 3, impact: Number(c.getLabelValue('tmImpact')) || 3,
           created: c.getLabelValue('tmCreated') || '', done: c.getLabelValue('tmDone') || '',
-          archived: c.hasLabel('tmArchived'), contexts: many('tmContext'), tags: many('tmTag'),
+          archived: c.hasLabel('tmArchived'), star: c.hasLabel('tmStar') && statusOf(c) !== 'done', contexts: many('tmContext'), tags: many('tmTag'),
           rule: ruleOf(c), seq: Number(c.getLabelValue('tmSeq')) || 1, auto: c.hasLabel('tmAuto')
         });
         walk(c, c.noteId);
@@ -180,9 +191,28 @@
       walk(book(), null);
       return tasks;
     }
-    // Saved views are small notes (tmRole=view) in the Tasks book; the filters are JSON in the body.
+    // Saved views are small notes (tmRole=view) in the Views book; the filters are JSON in the body.
+    function viewBook() {   // made when first needed
+      let b = root.getChildNotes().find(c => c.getLabelValue('tmRole') === 'views');
+      if (!b) {
+        b = api.createNewNote({ parentNoteId: root.noteId, title: 'Views', content: '', type: 'book' }).note;
+        b.setLabel('tmRole', 'views');
+        b.setLabel('iconClass', 'bx bx-filter-alt');
+      }
+      return b;
+    }
+    function viewNotes() {
+      const viewsIn = b => b ? b.getChildNotes().filter(c => c.getLabelValue('tmRole') === 'view') : [];
+      // Up to v14 views were kept among the tasks. Move any found there: added to the new place first, so none can be lost.
+      viewsIn(book()).forEach(v => {
+        api.ensureNoteIsPresentInParent(v.noteId, viewBook().noteId, '');
+        api.ensureNoteIsAbsentFromParent(v.noteId, book().noteId);
+      });
+      const all = viewsIn(root.getChildNotes().find(c => c.getLabelValue('tmRole') === 'views')).concat(viewsIn(book()));
+      return all.filter((v, i) => all.findIndex(x => x.noteId === v.noteId) === i);
+    }
     function views() {
-      return book().getChildNotes().filter(c => c.getLabelValue('tmRole') === 'view').map(c => {
+      return viewNotes().map(c => {
         let def = {};
         try { def = JSON.parse(c.getContent() || '{}') || {}; } catch (e) { /* unreadable: opens with no filters */ }
         return { id: c.noteId, name: c.title, def: def, isDefault: c.hasLabel('tmDefault') };
@@ -199,7 +229,7 @@
       const body = JSON.stringify(p.def || {});
       if (body.length > 5000) return { error: 'too big' };
       if (!v) {
-        v = api.createNewNote({ parentNoteId: book().noteId, title: name, content: body, type: 'code', mime: 'application/json' }).note;
+        v = api.createNewNote({ parentNoteId: viewBook().noteId, title: name, content: body, type: 'code', mime: 'application/json' }).note;
         v.setLabel('tmRole', 'view');
         v.setLabel('iconClass', 'bx bx-filter-alt');
       } else {
@@ -330,8 +360,9 @@
       n.setLabel('tmImpact', String(d.impact));
       setMany(n, 'tmContext', d.contexts);
       setMany(n, 'tmTag', d.tags);
+      const starFrom = d.status !== 'done' ? setStar(n, !!d.star) : '';
       const rep = was !== 'done' && d.status === 'done' ? repeat(n, p.today) : {};
-      return Object.assign({ ok: true, id: n.noteId, closed: closed, reopened: reopened, moved: moved }, rep);
+      return Object.assign({ ok: true, id: n.noteId, closed: closed, reopened: reopened, moved: moved, starFrom: starFrom }, rep);
     }
 
     if (op === 'complete') {
@@ -340,12 +371,16 @@
       open.concat([n]).forEach(c => setStatus(c, 'done', p.today));
       return Object.assign({ ok: true, closed: open.length }, was === 'done' ? {} : repeat(n, p.today));
     }
+    if (op === 'star') {
+      if (statusOf(n) === 'done') return { error: 'done' };
+      return { ok: true, starFrom: setStar(n, p.on) };
+    }
     if (op === 'reopen') {
       setStatus(n, 'open', p.today);
       return { ok: true, reopened: reopenAbove(n, p.today) };
     }
     if (op === 'archive') {
-      if (p.on) n.setLabel('tmArchived', '1'); else n.removeLabel('tmArchived');
+      if (p.on) { n.setLabel('tmArchived', '1'); n.removeLabel('tmStar'); } else n.removeLabel('tmArchived');
       return { ok: true };
     }
     if (op === 'delete') { n.deleteNote(); return { ok: true }; }
@@ -407,6 +442,11 @@
 .tm-task.done .tm-title{text-decoration:line-through;opacity:.7}
 .tm-task.context{opacity:.55}
 .tm-tick{width:22px;height:22px;flex:none;border-radius:6px;border:2px solid #8888;background:transparent;color:#fff;cursor:pointer;padding:0;line-height:1;font-weight:700}
+.tm-star{flex:none;background:none;border:0;padding:0 2px;font-size:1.25em;line-height:1;color:#8888;cursor:pointer}
+.tm-star.gap{visibility:hidden}
+.tm-form .tm-check{align-self:flex-end;padding-bottom:6px}
+.tm-star:hover{color:#f5b301}
+.tm-star.on{color:#f5b301}
 .tm-tick:hover{border-color:#2e9e5b}
 .tm-task.done .tm-tick{background:#2e9e5b;border-color:#2e9e5b}
 .tm-main{flex:1;min-width:0}
@@ -520,7 +560,7 @@
     return;
   }
 
-  const state = { tasks: [], byId: new Map(), view: 'open', contexts: [], contextMode: 'any', tags: [], tagMode: 'any', openPanel: '', due: { kind: 'any', from: '', to: '', n: 7, unit: 'days' }, pri: { op: '', v: 3 }, imp: { op: '', v: 3 }, search: '', views: [], viewId: '', viewForm: null, booted: false, form: null, ask: null, msg: '', rootId: null, error: null, loading: true, quick: '' };
+  const state = { tasks: [], byId: new Map(), view: 'open', contexts: [], contextMode: 'any', tags: [], tagMode: 'any', star: false, stall: null, openPanel: '', due: { kind: 'any', from: '', to: '', n: 7, unit: 'days' }, pri: { op: '', v: 3 }, imp: { op: '', v: 3 }, search: '', views: [], viewId: '', viewForm: null, booted: false, form: null, ask: null, msg: '', rootId: null, error: null, loading: true, quick: '' };
   let root;
 
   async function load() {
@@ -537,6 +577,7 @@
     }
   }
   async function act(op, payload, after) {
+    const before = state.tasks;
     try {
       const r = await be(op, Object.assign({ today: today() }, payload));
       if (r.error) state.msg = r.error === 'gone' ? 'That task no longer exists.' : 'Something went wrong (' + r.error + ').';
@@ -546,10 +587,31 @@
         if (note) state.msg = (state.msg + ' ' + note).trim();
       }
       await load();
+      noteStall(before);
     } catch (e) {
       console.error(e); state.msg = 'Error: ' + (e && e.message || e);
     }
     render();
+  }
+  // When a starred sub-task is finished, archived or deleted and work remains beside it, ask for the next one.
+  const candidates = id => childrenOf(id).filter(c => c.status !== 'done' && !hidden(c)).sort(order);
+  const needsStar = id => { const q = state.byId.get(id), c = q && q.status !== 'done' ? candidates(id) : []; return c.length > 0 && !c.some(x => x.star); };
+  function noteStall(before) {
+    before.forEach(b => {
+      if (!b.star || !b.parent) return;
+      const now = state.byId.get(b.id);
+      if ((!now || now.status === 'done' || now.archived) && needsStar(b.parent)) state.stall = b.parent;
+    });
+  }
+  const starMsg = r => r.starFrom ? 'The star moved from "' + r.starFrom + '".' : '';
+  const star = (t, on) => act('star', { id: t.id, on: on }, starMsg);
+  function stallPanel() {
+    if (!state.stall || !needsStar(state.stall)) { state.stall = null; return null; }
+    return h('div', { class: 'tm-panel tm-stall' },
+      h('div', {}, '"' + state.byId.get(state.stall).title + '" has no next action. Choose one:'),
+      h('div', { class: 'tm-row' },
+        ...candidates(state.stall).map(c => h('button', { class: 'tm-btn', onclick: () => star(c, true) }, '☆ ' + c.title + (c.status === 'waiting' ? ' (waiting)' : ''))),
+        h('button', { class: 'tm-btn small', onclick: () => { state.stall = null; render(); } }, 'Not now')));
   }
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const reopenedMsg = r => r.reopened ? 'Reopened ' + plural(r.reopened, 'parent task') + ', since there is unfinished work under it.' : '';
@@ -568,8 +630,12 @@
     b.priority * b.impact - a.priority * a.impact || a.title.localeCompare(b.title);
 
   /* ---- filters and saved views ---- */
-  const TABS = ['open', 'waiting', 'done', 'archived'];
-  const DUE_KINDS = ['any', 'between', 'next', 'none'];
+  // Active: open, not waiting, and started. The start day itself counts, and so does having no start date.
+  // A sub-task with no start date of its own goes by the nearest task above it that has one.
+  const startOf = t => { for (let x = t; x; x = state.byId.get(x.parent)) if (x.start) return x.start; return ''; };
+  const isActive = t => t.status === 'open' && startOf(t) <= today();
+  const TABS = ['open', 'active', 'waiting', 'done', 'archived'];
+  const DUE_KINDS = ['any', 'overdue', 'between', 'next', 'none'];
   const UNITS = ['days', 'weeks', 'months'];
   const OPS = [['', 'any'], ['=', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['>=', '≥'], ['<=', '≤']];
   const level = x => { x = x || {}; const op = OPS.some(o => o[0] && o[0] === x.op) ? x.op : ''; const v = Math.min(5, Math.max(1, parseInt(x.v, 10) || 3)); return op ? { op: op, v: v } : { op: '' }; };
@@ -597,23 +663,23 @@
       tags: tags, tagMode: tags.length > 1 && def.tagMode === 'all' ? 'all' : 'any',
       due: kind === 'between' ? { kind: kind, from: isDay(d.from) ? d.from : '', to: isDay(d.to) ? d.to : '' }
         : kind === 'next' ? { kind: kind, n: spanN(d), unit: UNITS.includes(d.unit) ? d.unit : 'days' } : { kind: kind },
-      pri: level(def.pri), imp: level(def.imp),
+      pri: level(def.pri), imp: level(def.imp), star: def.star === true,
       search: typeof def.search === 'string' ? def.search.trim() : ''
     };
   }
-  const currentDef = () => cleanDef({ tab: state.view, contexts: state.contexts, contextMode: state.contextMode, tags: state.tags, tagMode: state.tagMode, due: state.due, pri: state.pri, imp: state.imp, search: state.search });
+  const currentDef = () => cleanDef({ tab: state.view, contexts: state.contexts, contextMode: state.contextMode, tags: state.tags, tagMode: state.tagMode, due: state.due, pri: state.pri, imp: state.imp, star: state.star, search: state.search });
   function applyDef(def) {
     const c = cleanDef(def);
     state.view = c.tab; state.contexts = c.contexts; state.contextMode = c.contextMode; state.tags = c.tags; state.tagMode = c.tagMode;
     state.due = Object.assign({ kind: 'any', from: '', to: '', n: 7, unit: 'days' }, c.due);
     state.pri = Object.assign({ op: '', v: 3 }, c.pri); state.imp = Object.assign({ op: '', v: 3 }, c.imp);
-    state.search = c.search; state.openPanel = '';
+    state.star = c.star; state.search = c.search; state.openPanel = '';
   }
   const applyView = v => { applyDef(v.def); state.viewId = v.id; };
   const resetFilters = () => { applyDef({}); state.viewId = ''; };
   const chosenView = () => state.views.find(v => v.id === state.viewId) || null;
   const isDirty = () => { const v = chosenView(); return !!v && JSON.stringify(currentDef()) !== JSON.stringify(cleanDef(v.def)); };
-  const filtering = () => !!(state.contexts.length || state.tags.length || state.due.kind !== 'any' || state.pri.op || state.imp.op || state.search);
+  const filtering = () => !!(state.contexts.length || state.tags.length || state.due.kind !== 'any' || state.pri.op || state.imp.op || state.star || state.search);
   // Within one filter you choose: a task needs any one of the ticked values (OR) or all of them (AND). Different filters always combine with AND.
   const anyAll = (chosen, mode, have) => !chosen.length || (mode === 'all' ? chosen.every(x => have.includes(x)) : chosen.some(x => have.includes(x)));
   const tagsOk = t => anyAll(state.tags, state.tagMode, t.tags);
@@ -623,6 +689,7 @@
     if (d.kind === 'any') return true;
     if (d.kind === 'none') return !t.due;
     if (!t.due) return false;
+    if (d.kind === 'overdue') return t.due < today() && t.status !== 'done';
     if (d.kind === 'between') return (!d.from || t.due >= d.from) && (!d.to || t.due <= d.to);
     return t.due >= today() && t.due <= spanEnd(d);
   }
@@ -719,7 +786,7 @@
     const d = state.due;
     const live = fn => e => { fn(e.target.value); refreshBits(); };   // no full redraw, so typing is not interrupted
     const kind = h('select', { 'data-filter': 'due', title: 'Filter by due date', onchange: e => { d.kind = e.target.value; render(); } },
-      ...[['any', 'Any due date'], ['between', 'Due between'], ['next', 'Due in the next'], ['none', 'No due date']].map(o => h('option', { value: o[0] }, o[1])));
+      ...[['any', 'Any due date'], ['overdue', 'Overdue'], ['between', 'Due between'], ['next', 'Due in the next'], ['none', 'No due date']].map(o => h('option', { value: o[0] }, o[1])));
     kind.value = d.kind;
     const bits = [kind];
     if (d.kind === 'between') bits.push(h('input', { type: 'date', 'aria-label': 'Due from', 'data-due': 'from', value: d.from, oninput: live(x => { d.from = x; }) }),
@@ -751,6 +818,7 @@
     const text = d.kind === 'next' ? 'Showing tasks due from ' + nice(today()) + ' to ' + nice(spanEnd(d)) + '.'
       : d.kind === 'between' && d.from && d.to && d.from > d.to ? 'The start date is after the end date, so nothing can match.'
       : d.kind === 'between' && !d.from && !d.to ? 'Showing every task that has a due date. Choose a start and/or an end date.'
+      : d.kind === 'overdue' ? 'Showing unfinished tasks due before today.'
       : d.kind === 'none' ? 'Showing only tasks with no due date.' : '';
     return h('div', { class: 'tm-note tm-rangenote' }, text);
   }
@@ -777,8 +845,8 @@
   }
   function openForm(t, parentId) {
     state.ask = null; state.msg = '';
-    state.form = t ? { id: t.id, parentId: t.parent, title: t.title, status: t.status, waiting: t.waiting, start: t.start, due: t.due, priority: t.priority, impact: t.impact, contexts: t.contexts.slice(), tags: t.tags.slice(), typing: {}, rep: toFields(t.rule, t.due) }
-      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags(), typing: {}, rep: toFields(null, '') };
+    state.form = t ? { id: t.id, parentId: t.parent, title: t.title, status: t.status, waiting: t.waiting, star: t.star, start: t.start, due: t.due, priority: t.priority, impact: t.impact, contexts: t.contexts.slice(), tags: t.tags.slice(), typing: {}, rep: toFields(t.rule, t.due) }
+      : { id: null, parentId: parentId || null, title: state.quick, status: 'open', waiting: '', star: false, start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags(), typing: {}, rep: toFields(null, '') };
     render();
     const i = root.querySelector('.tm-form input'); if (i) { i.focus(); root.querySelector('.tm-form').scrollIntoView({ block: 'nearest' }); }
   }
@@ -787,7 +855,7 @@
   function save() {
     const f = state.form;
     if (!f.title.trim()) { state.msg = 'A task needs a title.'; return render(); }
-    const data = { title: f.title.trim(), status: f.status, waiting: f.waiting.trim(), start: f.start, due: f.due, priority: Number(f.priority), impact: Number(f.impact), contexts: merge(f.contexts, f.typing.contexts), tags: merge(f.tags, f.typing.tags), rule: toRule(f.rep) };
+    const data = { title: f.title.trim(), status: f.status, waiting: f.waiting.trim(), star: f.star, start: f.start, due: f.due, priority: Number(f.priority), impact: Number(f.impact), contexts: merge(f.contexts, f.typing.contexts), tags: merge(f.tags, f.typing.tags), rule: toRule(f.rep) };
     const r0 = data.rule;
     const fail = msg => { f.error = msg; render(); };
     if (data.start && data.due && data.start > data.due) return fail('The start date is after the due date.');
@@ -799,17 +867,19 @@
       if (f.busy) return;
       f.busy = true; f.error = ''; state.ask = null; state.msg = '';
       let problem = '';
+      const before = state.tasks;
       try {
         const r = await be('save', { today: today(), id: f.id, parentId: f.parentId, data: data });
         if (!r || !r.ok) problem = r && r.error === 'gone' ? 'The task or its parent no longer exists.' : 'Trilium returned: ' + JSON.stringify(r);
         else {
           await load();
+          noteStall(before);
           if (!state.byId.has(r.id)) problem = 'Trilium reported success (note ' + r.id + ') but the task is not in the list.';
           else {
             if (state.form === f) state.form = null;
             if (!f.id) state.quick = '';
             state.msg = [r.closed ? 'Also completed ' + plural(r.closed, 'sub-task') + '.' : reopenedMsg(r),
-              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', repeatMsg(r), hid(r.id)].filter(Boolean).join(' ');
+              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', repeatMsg(r), starMsg(r), hid(r.id)].filter(Boolean).join(' ');
             const note = await journal(true);
             if (note) state.msg = (state.msg + ' ' + note).trim();
           }
@@ -832,7 +902,7 @@
     if (!title) return;
     state.quick = '';
     act('save', { data: { title: title, status: 'open', waiting: '', start: '', due: '', priority: 3, impact: 3, contexts: prefillContexts(), tags: prefillTags() } },
-      () => state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
+      () => state.star ? 'Added. It has no star, so the Next actions filter hides it.' : state.due.kind === 'any' || state.due.kind === 'none' ? '' : 'Added. It has no due date, so the due-date filter hides it.')
       .then(() => { const i = root.querySelector('.tm-quick'); if (i) i.focus(); });
   }
 
@@ -943,7 +1013,9 @@
         h('label', {}, 'Start', input('start', { type: 'date' })),
         h('label', {}, 'Due', input('due', { type: 'date' })),
         h('label', {}, 'Priority', select('priority', scale)),
-        h('label', {}, 'Impact', select('impact', scale))),
+        h('label', {}, 'Impact', select('impact', scale)),
+        f.status === 'done' ? null : h('label', { class: 'tm-check', title: 'One per parent task: choosing this one takes the star from its neighbours' },
+          h('input', { type: 'checkbox', 'data-f': 'star', checked: f.star, onchange: e => { f.star = e.target.checked; } }), '★ Next action')),
       repeatFields(f),
       h('div', { class: 'tm-row tm-pickers' }, picker('contexts', 'Contexts', all), picker('tags', 'Tags', all)),
       f.error ? h('div', { class: 'tm-error', role: 'alert' }, f.error) : null,
@@ -987,12 +1059,13 @@
           t.status === 'waiting' ? h('span', { class: 'tm-note' }, ' (waiting: ' + (t.waiting || 'not said') + ')') : null)))))));
   }
   function matches(t) {
-    if (!contextsOk(t)) return false;
+    if (!contextsOk(t) || (state.star && !t.star)) return false;
     if (!tagsOk(t) || !dueOk(t) || !levelOk(t.priority, state.pri) || !levelOk(t.impact, state.imp)) return false;
     if (state.search && !(t.title + ' ' + t.waiting).toLowerCase().includes(state.search.toLowerCase())) return false;
     if (state.view === 'archived') return hidden(t);
     if (hidden(t)) return false;
     if (state.view === 'open') return t.status !== 'done';
+    if (state.view === 'active') return isActive(t);
     return t.status === state.view;
   }
   function row(t, depth, matched) {
@@ -1001,6 +1074,7 @@
     const btn = (label, fn, cls) => h('button', { class: 'tm-btn small ' + (cls || ''), onclick: fn }, label);
     return h('div', { class: 'tm-task ' + t.status + (matched ? '' : ' context'), style: 'margin-left:' + Math.min(depth, 5) * 26 + 'px', 'data-id': t.id },
       h('button', { class: 'tm-tick', title: done ? 'Reopen' : 'Complete', disabled: arch, onclick: () => done ? act('reopen', { id: t.id }, reopenedMsg) : complete(t) }, done ? '✓' : ''),
+      arch ? null : done ? h('span', { class: 'tm-star gap', 'aria-hidden': 'true' }, '☆') : h('button', { class: 'tm-star' + (t.star ? ' on' : ''), 'aria-pressed': String(t.star), title: t.star ? 'Next action. Click to remove the star.' : 'Make this the next action', onclick: () => star(t, !t.star) }, t.star ? '★' : '☆'),
       h('div', { class: 'tm-main' },
         h('button', { class: 'tm-link tm-title', title: 'Edit', onclick: () => openForm(t) }, t.title),
         h('div', { class: 'tm-meta' },
@@ -1042,21 +1116,23 @@
     root.replaceChildren();
     if (state.loading) return root.appendChild(h('div', { class: 'tm-note' }, 'Loading...'));
     if (state.error) return root.appendChild(h('div', { class: 'tm-panel warn' }, 'Add the label #tmRoot to the Render Note that shows this dashboard, then press Ctrl+R.'));
-    const count = v => state.tasks.filter(t => !hidden(t) && (v === 'open' ? t.status !== 'done' : t.status === v)).length;
-    const tab = (v, label) => h('button', { class: 'tm-btn' + (state.view === v ? ' sel' : ''), 'data-view': v, onclick: () => { state.view = v; render(); } }, label);
+    const count = v => state.tasks.filter(t => !hidden(t) && (v === 'open' ? t.status !== 'done' : v === 'active' ? isActive(t) : t.status === v)).length;
+    const tab = (v, label, title) => h('button', { title: title || '', class: 'tm-btn' + (state.view === v ? ' sel' : ''), 'data-view': v, onclick: () => { state.view = v; render(); } }, label);
     const parts = [
       h('div', { class: 'tm-head' }, h('h2', {}, 'Tasks'), h('span', { class: 'tm-sp' }), h('button', { class: 'tm-btn add', onclick: () => openForm(null) }, '+ Task')),
       h('div', { class: 'tm-row' },
         h('input', { class: 'tm-grow tm-quick', 'data-keep': 'quick', value: state.quick, placeholder: 'Quick add: type a task and press Enter', oninput: e => { state.quick = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') quickAdd(); } })),
       state.ask ? askPanel() : null,
+      stallPanel(),
       state.form ? formPanel(state.tasks) : null,
       state.msg ? h('div', { class: 'tm-note tm-msg' }, state.msg) : null,
       dueSection(),
       viewsBar(),
       h('div', { class: 'tm-row' },
-        tab('open', 'Open (' + count('open') + ')'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
+        tab('open', 'Open (' + count('open') + ')'), tab('active', 'Active (' + count('active') + ')', 'Started and not waiting on anything'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
       h('div', { class: 'tm-row tm-filters' },
         multiBox('contexts', 'contexts', 'All contexts'), multiBox('tags', 'tags', 'All tags'), dueFilter(), levelFilter('pri', 'Priority'), levelFilter('imp', 'Impact'),
+        h('button', { type: 'button', class: 'tm-btn' + (state.star ? ' sel' : ''), 'data-filter': 'star', 'aria-pressed': String(state.star), title: 'Show only next actions', onclick: () => { state.star = !state.star; render(); } }, '★ Next actions'),
         h('input', { 'data-keep': 'search', placeholder: 'Search', value: state.search, oninput: e => { state.search = e.target.value; render(); } })),
       rangeNote(),
       listBox()
