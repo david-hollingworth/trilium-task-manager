@@ -1,5 +1,5 @@
 /*
- * Task Manager (v18) - a Trilium render-note dashboard.
+ * Task Manager (v19) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -444,7 +444,7 @@
 .tm-panel h3{margin:0 0 6px}
 .tm-duebox.closed h3{margin:0}
 .tm-duehead{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%;background:none;border:0;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.tm-arrow{width:1em}
+.tm-arrow{display:inline-block;width:1em;font-size:1.3em;line-height:1;text-align:center}
 .tm-count{font-size:.75em;font-weight:600;border:1px solid #8884;border-radius:6px;padding:0 7px;background:#8881}
 .tm-count.overdue{background:#d9534f2b;border-color:#d9534f88}
 .tm-count.today,.tm-count.tomorrow{background:#e0a8002e;border-color:#e0a80099}
@@ -467,6 +467,9 @@
 .tm-task.done .tm-title{text-decoration:line-through;opacity:.7}
 .tm-task.context{opacity:.55}
 .tm-tick{width:22px;height:22px;flex:none;border-radius:6px;border:2px solid #8888;background:transparent;color:#fff;cursor:pointer;padding:0;line-height:1;font-weight:700}
+.tm-fold{flex:none;background:none;border:0;padding:0;margin:0 -4px 0 -4px;color:inherit;cursor:pointer}
+.tm-fold.gap{visibility:hidden}
+.tm-foldall{display:flex;gap:6px;justify-content:flex-end;margin:0 0 6px}
 .tm-star{flex:none;background:none;border:0;padding:0 2px;font-size:1.25em;line-height:1;color:#8888;cursor:pointer}
 .tm-star.gap{visibility:hidden}
 .tm-form .tm-check{align-self:flex-end;padding-bottom:6px}
@@ -904,7 +907,7 @@
           if (!state.byId.has(r.id)) problem = 'Trilium reported success (note ' + r.id + ') but the task is not in the list.';
           else {
             if (state.form === f) state.form = null;
-            if (!f.id) state.quick = '';
+            if (!f.id) { state.quick = ''; unfoldAbove(r.id); }   // a new sub-task should be seen
             state.msg = [r.closed ? 'Also completed ' + plural(r.closed, 'sub-task') + '.' : reopenedMsg(r),
               r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', begunMsg(r), repeatMsg(r), starMsg(r), hid(r.id)].filter(Boolean).join(' ');
             const note = await journal(true);
@@ -1081,7 +1084,7 @@
     if (!bands.length) return null;
     const head = h('h3', {}, h('button', { type: 'button', class: 'tm-duehead', 'aria-expanded': String(!dueClosed), title: dueClosed ? 'Show the due tasks' : 'Hide the due tasks', onclick: toggleDue },
       h('span', { class: 'tm-arrow' }, dueClosed ? '▸' : '▾'), ' Due',
-      ...(dueClosed ? bands.map(x => h('span', { class: 'tm-count ' + x.b.key }, x.b.label + ' ' + x.items.length)) : [])));
+      ...(dueClosed ? bands.map(x => h('span', { class: 'tm-count ' + x.b.key }, x.b.label + ' - ' + x.items.length)) : [])));
     return h('div', { class: 'tm-panel tm-duebox' + (dueClosed ? ' closed' : '') }, head,
       dueClosed ? null : h('div', { class: 'tm-due' }, ...bands.map(x => h('div', { class: 'tm-band ' + x.b.key }, h('b', {}, x.b.label),
         h('ul', {}, ...x.items.map(t => h('li', {}, h('button', { class: 'tm-link', onclick: () => openForm(t) }, t.title),
@@ -1097,12 +1100,34 @@
     if (state.view === 'active') return isActive(t);
     return t.status === state.view;
   }
-  function row(t, depth, matched) {
+  // Folding sub-tasks. With no filters on, what you close is remembered on this device. While filters are on, and under
+  // a greyed parent, everything starts open so that no match is hidden; closing there lasts until the filters change.
+  const FOLD_KEY = 'tmClosedTasks';
+  let closed = new Set(), passing = new Set(), passingFor = '';
+  try { closed = new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || '[]')); } catch (e) { /* nothing remembered: all open */ }
+  const saveFolds = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(Array.from(closed).filter(id => state.byId.has(id)))); } catch (e) { /* not remembered */ } };
+  const foldSet = matched => filtering() || !matched ? passing : closed;
+  function setFold(ids, matched, on) {
+    const set = foldSet(matched);
+    ids.forEach(id => on ? set.add(id) : set.delete(id));
+    if (set === closed) saveFolds();
+  }
+  function unfoldAbove(id) { for (let x = state.byId.get(id); x; x = state.byId.get(x.parent)) { closed.delete(x.id); passing.delete(x.id); } saveFolds(); }
+  // fold: null when no row in the list has sub-tasks, else { n: shown sub-tasks at every level below, closed }
+  function foldButton(t, matched, fold) {
+    if (!fold) return null;
+    if (!fold.n) return h('span', { class: 'tm-fold gap', 'aria-hidden': 'true' }, h('span', { class: 'tm-arrow' }, '▾'));
+    return h('button', { type: 'button', class: 'tm-fold', 'aria-expanded': String(!fold.closed), title: (fold.closed ? 'Show ' : 'Hide ') + plural(fold.n, 'sub-task'),
+      onclick: () => { setFold([t.id], matched, !fold.closed); render(); const b = root.querySelector('.tm-task[data-id="' + t.id + '"] .tm-fold'); if (b) b.focus(); } },
+      h('span', { class: 'tm-arrow' }, fold.closed ? '▸' : '▾'));
+  }
+  function row(t, depth, matched, fold) {
     const done = t.status === 'done';
     const arch = state.view === 'archived';
     const btn = (label, fn, cls) => h('button', { class: 'tm-btn small ' + (cls || ''), onclick: fn }, label);
     // not the bare word "progress": Trilium's Bootstrap styles squash anything with that class into a thin bar
     return h('div', { class: 'tm-task ' + (t.status === 'progress' ? 'begun' : t.status) + (matched ? '' : ' context'), style: 'margin-left:' + Math.min(depth, 5) * 26 + 'px', 'data-id': t.id },
+      foldButton(t, matched, fold),
       h('button', { class: 'tm-tick', title: done ? 'Reopen' : 'Complete', disabled: arch, onclick: () => done ? act('reopen', { id: t.id }, reopenedMsg) : complete(t) }, done ? '✓' : ''),
       arch ? null : done ? h('span', { class: 'tm-star gap', 'aria-hidden': 'true' }, '➤') : h('button', { class: 'tm-star' + (t.star ? ' on' : ''), 'aria-pressed': String(t.star), title: t.star ? 'Next action. Click to remove the arrow.' : 'Make this the next action', onclick: () => star(t, !t.star) }, '➤'),
       h('div', { class: 'tm-main' },
@@ -1115,7 +1140,8 @@
           h('span', { class: 'tm-lv tm-lv' + t.impact, title: 'Impact ' + t.impact }, 'I' + t.impact),
           ...t.contexts.map(c => h('span', { class: 'tm-chip' }, '@' + c)),
           ...t.tags.map(c => h('span', { class: 'tm-chip' }, '#' + c)),
-          done && t.done ? h('span', {}, 'Done ' + nice(t.done)) : null)),
+          done && t.done ? h('span', {}, 'Done ' + nice(t.done)) : null,
+          fold && fold.n && fold.closed ? h('span', { class: 'tm-chip' }, plural(fold.n, 'sub-task') + ' hidden') : null)),
       h('div', { class: 'tm-acts' },
         arch ? null : t.status === 'open' ? btn('Start', () => start(t)) : t.status === 'waiting' ? btn('Resume', () => start(t)) : null,
         arch ? null : btn('+ Sub-task', () => { state.quick = ''; openForm(null, t.id); }),
@@ -1131,13 +1157,24 @@
     if (state.view === 'open' && !filtering()) {
       state.tasks.forEach(t => { if (t.status === 'done' && !hidden(t) && shown.has(t.parent)) shown.add(t.id); });
     }
+    const key = JSON.stringify(currentDef());
+    if (key !== passingFor) { passing = new Set(); passingFor = key; }
     const out = [];
-    const walk = (parent, depth) => state.tasks.filter(t => t.parent === parent && shown.has(t.id)).sort(order).forEach(t => {
-      out.push(row(t, depth, hits.has(t.id) || t.status === 'done' && state.view === 'open'));
-      walk(t.id, depth + 1);
+    const isHit = t => hits.has(t.id) || t.status === 'done' && state.view === 'open';
+    const kidsOf = id => state.tasks.filter(t => t.parent === id && shown.has(t.id)).sort(order);
+    const below = id => kidsOf(id).reduce((n, c) => n + 1 + below(c.id), 0);
+    const parents = state.tasks.filter(t => shown.has(t.id) && kidsOf(t.id).length);
+    const isClosed = t => foldSet(isHit(t)).has(t.id);
+    const walk = (parent, depth) => kidsOf(parent).forEach(t => {
+      const n = parents.length ? below(t.id) : 0, shut = n > 0 && isClosed(t);
+      out.push(row(t, depth, isHit(t), parents.length ? { n: n, closed: shut } : null));
+      if (!shut) walk(t.id, depth + 1);
     });
     walk(null, 0);
-    return out.length ? h('div', { class: 'tm-list' }, ...out) : h('div', { class: 'tm-note' }, state.tasks.length ? 'Nothing matches these filters.' : 'No tasks yet. Type one above and press Enter.');
+    const all = (label, on) => h('button', { type: 'button', class: 'tm-btn small', disabled: !parents.some(t => isClosed(t) !== on),
+      onclick: () => { parents.forEach(t => setFold([t.id], isHit(t), on)); render(); } }, label);
+    const foldAll = parents.length ? h('div', { class: 'tm-foldall' }, all('Expand all', false), all('Collapse all', true)) : null;
+    return out.length ? h('div', { class: 'tm-list' }, foldAll, ...out) : h('div', { class: 'tm-note' }, state.tasks.length ? 'Nothing matches these filters.' : 'No tasks yet. Type one above and press Enter.');
   }
   const listBox = () => h('div', { class: 'tm-listwrap' }, list());
   function render() {
