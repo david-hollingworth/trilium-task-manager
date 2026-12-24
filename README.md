@@ -104,7 +104,7 @@ Click a task's title. **Open note** (in the form) takes you to the task's note f
  
 ### Start and due dates
  
-Both are optional, and a task can have either on its own. The start date cannot be after the due date. It is shown on the task as "Starts" or "Started"; it decides whether the task appears under the **Active** tab, but does not change the sort order or affect the day note.
+Both are optional, and a task can have either on its own. The start date cannot be after the due date. It is shown on the task as "Starts", or "Planned start" once the day has passed; it decides whether the task appears under the **Active** tab, but does not change the sort order or affect the day note.
  
 When a task repeats, the start date moves by the same number of days as the due date, so the gap between them stays the same.
  
@@ -128,9 +128,18 @@ Click the star on a task, or tick **Next action** in the form, to mark it as the
 - Completing or archiving a task clears its star. The next copy of a repeating task starts without one.
 - If a starred sub-task is completed, archived or deleted while others remain open, you are asked to choose the next one. **Not now** dismisses the question.
  
-### Waiting
+### In progress and waiting
  
-Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still appear as due.
+A task is in one of four states: **Not started**, **In progress**, **Waiting** or **Done**.
+ 
+- Press **Start** on a task, or set **State** in the form, to mark it In progress. The day this first happens is recorded and shown.
+- Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still appear as due. A task cannot be In progress and Waiting at once, but it keeps the date it was begun.
+- **Resume** ends the wait: the task goes back to In progress if it had been begun, or to Not started if not. Reopening a completed task works the same way.
+- Setting the state back to Not started clears the begun date.
+- Starting or completing a sub-task marks its not-started parents as In progress. A waiting parent stays waiting, but counts as begun. Undoing the sub-task does not change the parent back.
+- The next copy of a repeating task begins as Not started.
+ 
+The start date is when you plan to start; In progress means that you have. Reaching the start date does not change the state.
  
 ### Archive and delete
  
@@ -139,10 +148,10 @@ Set **State** to **Waiting** and say what it is waiting on. Waiting tasks still 
  
 ### Finding tasks
  
-Use the **Open**, **Active**, **Waiting**, **Done** and **Archived** tabs and the filters beneath them.
+Use the **Open**, **Active**, **In progress**, **Waiting**, **Done** and **Archived** tabs and the filters beneath them.
  
 - **Open** is everything unfinished, including waiting tasks and those that have not started.
-- **Active** is what you could work on now: open, not waiting, and with a start date of today or earlier, or no start date. A sub-task with no start date uses that of the nearest task above it. A sub-task of a waiting task can still be active.
+- **Active** is what you could work on now: everything In progress, and not-started tasks with a start date of today or earlier, or no start date. A sub-task with no start date uses that of the nearest task above it, unless that task has already begun. A sub-task of a waiting task can still be active.
  
 Search looks at titles and "waiting on" text, not note bodies.
  
@@ -207,11 +216,11 @@ Creating or completing a task will create today's note if necessary; a due list 
  
 ## Data
  
-Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmStart`, `#tmDue`, `#tmStar`, `#tmRule`). Saved views are notes with `#tmRole=view` and the filters as JSON in the body; `#tmDefault` marks the default. Nothing is sent outside your Trilium instance.
+Tasks are notes under **Tasks**; sub-tasks are child notes. Details are stored as labels beginning `tm` (for example `#tmStatus`, `#tmStart`, `#tmBegun`, `#tmDue`, `#tmStar`, `#tmRule`). Saved views are notes with `#tmRole=view` and the filters as JSON in the body; `#tmDefault` marks the default. Nothing is sent outside your Trilium instance.
  
 ## Known limitations
  
-- A completion cannot be backdated.
+- A completion cannot be backdated, and nor can the day a task was begun.
 - Date filters look only at the due date, not at the start, done or created date.
 - A sub-task once failed to save for reasons never identified. The form now stays open and shows the error if a save fails.
  
@@ -226,3 +235,4 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 If you modify it and let others use your version over a network, the licence requires you to offer them its source.
  
 Some ideas come from the task manager in the Trilium demo notes. Trilium Next is a separate project with its own licence.
+ 
