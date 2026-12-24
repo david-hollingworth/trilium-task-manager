@@ -1,5 +1,5 @@
 /*
- * Task Manager (v15) - a Trilium render-note dashboard.
+ * Task Manager (v17) - a Trilium render-note dashboard.
  *
  * Copyright (C) 2026 David Hollingworth
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -21,7 +21,8 @@
  *
  * Data model: one text note per task (write what you like in its body).
  * Sub-tasks are child notes of their parent task. Details are labels:
- *   #tmRole=task  #tmStatus=open|waiting|done  #tmWaiting="what it waits on"
+ *   #tmRole=task  #tmStatus=open|progress|waiting|done (open = not started)  #tmWaiting="what it waits on"
+ *   #tmBegun  (the day it was first set to In progress; kept while waiting)
  *   #tmStart  #tmDue  #tmCreated  #tmDone  (YYYY-MM-DD)   #tmPriority  #tmImpact  (1-5, 5 highest)
  *   #tmContext  #tmTag  (lowercase, one label each, repeatable)   #tmArchived
  *   #tmStar  (next action: one per parent; top-level tasks may each have one)
@@ -64,6 +65,8 @@
       n.setLabel('tmStatus', status);
       if (status === 'done') n.setLabel('tmDone', today); else n.removeLabel('tmDone');
       if (status !== 'waiting') n.removeLabel('tmWaiting');
+      if (status === 'progress' && !n.getLabelValue('tmBegun')) n.setLabel('tmBegun', today);
+      if (status === 'open') n.removeLabel('tmBegun');
       if (status === 'done') n.removeLabel('tmStar');
     }
     // Mark a task as the next action. Among sub-tasks of one parent the star moves; returns the title it left.
@@ -75,11 +78,23 @@
       n.setLabel('tmStar', '1');
       return from;
     }
+    // Where a task goes back to after waiting or being reopened.
+    const resumeState = n => n.getLabelValue('tmBegun') ? 'progress' : 'open';
+    // Work on a sub-task means its parents have begun. A waiting parent stays waiting but remembers it.
+    function startAbove(n, today) {
+      let count = 0;
+      for (let q = parentTask(n); q; q = parentTask(q)) {
+        const s = statusOf(q);
+        if (s === 'open') { setStatus(q, 'progress', today); count++; }
+        else if (s === 'waiting' && !q.getLabelValue('tmBegun')) q.setLabel('tmBegun', today);
+      }
+      return count;
+    }
     // A finished parent cannot hold unfinished work, so reopen any done ancestors.
     function reopenAbove(n, today) {
       let q = parentTask(n), count = 0;
       while (q) {
-        if (statusOf(q) === 'done') { setStatus(q, 'open', today); count++; }
+        if (statusOf(q) === 'done') { setStatus(q, resumeState(q), today); count++; }
         q = parentTask(q);
       }
       return count;
@@ -179,7 +194,7 @@
           return clean;
         };
         tasks.push({
-          id: c.noteId, parent: parentId, title: c.title, status: statusOf(c),
+          id: c.noteId, parent: parentId, title: c.title, status: statusOf(c), begun: c.getLabelValue('tmBegun') || '',
           waiting: c.getLabelValue('tmWaiting') || '', start: c.getLabelValue('tmStart') || '', due: c.getLabelValue('tmDue') || '',
           priority: Number(c.getLabelValue('tmPriority')) || 3, impact: Number(c.getLabelValue('tmImpact')) || 3,
           created: c.getLabelValue('tmCreated') || '', done: c.getLabelValue('tmDone') || '',
@@ -343,6 +358,7 @@
       let due = d.due, moved = '';
       if (d.status === 'waiting') n.setLabel('tmWaiting', d.waiting);
       if (d.status !== 'done') reopened = reopenAbove(n, p.today);
+      const begunAbove = was !== d.status && (d.status === 'progress' || d.status === 'done') ? startAbove(n, p.today) : 0;
       if (d.rule) {
         const rule = Object.assign({}, d.rule);
         const shape = x => x ? JSON.stringify([x.unit, x.from, x.days, x.monthly, x.nth, x.wd]) : '';
@@ -362,21 +378,28 @@
       setMany(n, 'tmTag', d.tags);
       const starFrom = d.status !== 'done' ? setStar(n, !!d.star) : '';
       const rep = was !== 'done' && d.status === 'done' ? repeat(n, p.today) : {};
-      return Object.assign({ ok: true, id: n.noteId, closed: closed, reopened: reopened, moved: moved, starFrom: starFrom }, rep);
+      return Object.assign({ ok: true, id: n.noteId, closed: closed, reopened: reopened, moved: moved, starFrom: starFrom, begunAbove: begunAbove }, rep);
     }
 
     if (op === 'complete') {
       const open = below(n).filter(c => statusOf(c) !== 'done');
       const was = statusOf(n);
       open.concat([n]).forEach(c => setStatus(c, 'done', p.today));
-      return Object.assign({ ok: true, closed: open.length }, was === 'done' ? {} : repeat(n, p.today));
+      return Object.assign({ ok: true, closed: open.length, begunAbove: startAbove(n, p.today) }, was === 'done' ? {} : repeat(n, p.today));
     }
     if (op === 'star') {
       if (statusOf(n) === 'done') return { error: 'done' };
       return { ok: true, starFrom: setStar(n, p.on) };
     }
+    if (op === 'start') {   // the row's Start and Resume buttons
+      const s = statusOf(n);
+      if (s === 'done') return { error: 'done' };
+      setStatus(n, s === 'waiting' ? resumeState(n) : 'progress', p.today);
+      const now = statusOf(n);
+      return { ok: true, status: now, begunAbove: now === 'progress' ? startAbove(n, p.today) : 0 };
+    }
     if (op === 'reopen') {
-      setStatus(n, 'open', p.today);
+      setStatus(n, resumeState(n), p.today);
       return { ok: true, reopened: reopenAbove(n, p.today) };
     }
     if (op === 'archive') {
@@ -437,6 +460,8 @@
 .tm-link{background:none;border:0;padding:0;color:inherit;cursor:pointer;font:inherit;text-align:left}
 .tm-link:hover{color:#2f7dd1}
 .tm-task{display:flex;gap:8px;align-items:center;border:1px solid #8884;border-radius:8px;padding:6px 10px;margin:4px 0;background:#8881}
+.tm-task.begun{background:#8e6fd826;border-color:#8e6fd899}
+.tm-chip.begun{background:#8e6fd84d}
 .tm-task.waiting{background:#78a0c426;border-color:#78a0c477}
 .tm-task.done{background:#2e9e5b1f;border-color:#2e9e5b66}
 .tm-task.done .tm-title{text-decoration:line-through;opacity:.7}
@@ -603,6 +628,8 @@
       if ((!now || now.status === 'done' || now.archived) && needsStar(b.parent)) state.stall = b.parent;
     });
   }
+  const begunMsg = r => r.begunAbove ? 'Marked ' + plural(r.begunAbove, 'parent task') + ' as In progress.' : '';
+  const start = t => act('start', { id: t.id }, r => ((t.status === 'waiting' ? 'Resumed "' + t.title + '": ' + (r.status === 'progress' ? 'In progress' : 'Not started') + '. ' : 'Started "' + t.title + '". ') + begunMsg(r)).trim());
   const starMsg = r => r.starFrom ? 'The star moved from "' + r.starFrom + '".' : '';
   const star = (t, on) => act('star', { id: t.id, on: on }, starMsg);
   function stallPanel() {
@@ -610,7 +637,7 @@
     return h('div', { class: 'tm-panel tm-stall' },
       h('div', {}, '"' + state.byId.get(state.stall).title + '" has no next action. Choose one:'),
       h('div', { class: 'tm-row' },
-        ...candidates(state.stall).map(c => h('button', { class: 'tm-btn', onclick: () => star(c, true) }, '☆ ' + c.title + (c.status === 'waiting' ? ' (waiting)' : ''))),
+        ...candidates(state.stall).map(c => h('button', { class: 'tm-btn', onclick: () => star(c, true) }, '☆ ' + c.title + (c.status === 'waiting' ? ' (waiting)' : c.status === 'progress' ? ' (in progress)' : ''))),
         h('button', { class: 'tm-btn small', onclick: () => { state.stall = null; render(); } }, 'Not now')));
   }
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -630,11 +657,11 @@
     b.priority * b.impact - a.priority * a.impact || a.title.localeCompare(b.title);
 
   /* ---- filters and saved views ---- */
-  // Active: open, not waiting, and started. The start day itself counts, and so does having no start date.
+  // Active: in progress, or not started but free to start. The start day itself counts, and so does having no start date.
   // A sub-task with no start date of its own goes by the nearest task above it that has one.
-  const startOf = t => { for (let x = t; x; x = state.byId.get(x.parent)) if (x.start) return x.start; return ''; };
-  const isActive = t => t.status === 'open' && startOf(t) <= today();
-  const TABS = ['open', 'active', 'waiting', 'done', 'archived'];
+  const startOf = t => { for (let x = t; x; x = state.byId.get(x.parent)) { if (x.begun) return ''; if (x.start) return x.start; } return ''; };
+  const isActive = t => t.status === 'progress' || (t.status === 'open' && startOf(t) <= today());
+  const TABS = ['open', 'active', 'progress', 'waiting', 'done', 'archived'];
   const DUE_KINDS = ['any', 'overdue', 'between', 'next', 'none'];
   const UNITS = ['days', 'weeks', 'months'];
   const OPS = [['', 'any'], ['=', '='], ['!=', '≠'], ['>', '>'], ['<', '<'], ['>=', '≥'], ['<=', '≤']];
@@ -830,7 +857,7 @@
   /* ---- actions ---- */
   function complete(t) {
     const open = descendants(t.id).filter(c => c.status !== 'done');
-    const go = () => { state.ask = null; act('complete', { id: t.id }, r => ('Completed "' + t.title + '"' + (r.closed ? ' and ' + plural(r.closed, 'sub-task') : '') + '. ' + repeatMsg(r)).trim()); };
+    const go = () => { state.ask = null; act('complete', { id: t.id }, r => ('Completed "' + t.title + '"' + (r.closed ? ' and ' + plural(r.closed, 'sub-task') : '') + '. ' + [begunMsg(r), repeatMsg(r)].filter(Boolean).join(' ')).trim()); };
     if (!open.length) return go();
     state.ask = { text: '"' + t.title + '" has ' + plural(open.length, 'open sub-task') + '. Complete ' + (open.length === 1 ? 'it' : 'them all') + ' with today\'s date too?', list: open.map(c => c.title), yes: 'Complete all', go: go };
     render();
@@ -879,7 +906,7 @@
             if (state.form === f) state.form = null;
             if (!f.id) state.quick = '';
             state.msg = [r.closed ? 'Also completed ' + plural(r.closed, 'sub-task') + '.' : reopenedMsg(r),
-              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', repeatMsg(r), starMsg(r), hid(r.id)].filter(Boolean).join(' ');
+              r.moved ? 'Due date set to ' + nice(r.moved) + ' to fit the pattern.' : '', begunMsg(r), repeatMsg(r), starMsg(r), hid(r.id)].filter(Boolean).join(' ');
             const note = await journal(true);
             if (note) state.msg = (state.msg + ' ' + note).trim();
           }
@@ -1008,7 +1035,7 @@
       h('h3', {}, (f.id ? 'Edit task' : 'New task') + (parent ? ' under "' + parent.title + '"' : '')),
       h('div', { class: 'tm-row' }, h('label', { class: 'tm-grow' }, 'Title', input('title'))),
       h('div', { class: 'tm-row' },
-        h('label', {}, 'State', select('status', [['open', 'Open'], ['waiting', 'Waiting'], ['done', 'Done']], true)),
+        h('label', {}, 'State', select('status', [['open', 'Not started'], ['progress', 'In progress'], ['waiting', 'Waiting'], ['done', 'Done']], true)),
         f.status === 'waiting' ? h('label', { class: 'tm-grow' }, 'Waiting on', input('waiting', { placeholder: 'e.g. reply from the plumber' })) : null,
         h('label', {}, 'Start', input('start', { type: 'date' })),
         h('label', {}, 'Due', input('due', { type: 'date' })),
@@ -1027,9 +1054,11 @@
         t ? h('button', { class: 'tm-btn danger', onclick: () => remove(t) }, 'Delete') : null));
   }
   function startChip(t) {
+    if (t.status === 'progress') return h('span', { class: 'tm-chip begun' }, 'In progress' + (t.begun ? ' since ' + (t.begun === today() ? 'today' : nice(t.begun)) : ''));
+    if (t.begun) return h('span', { class: 'tm-chip' }, 'Begun ' + (t.begun === today() ? 'today' : nice(t.begun)));
     if (!t.start) return null;
     const n = daysUntil(t.start);
-    return h('span', { class: 'tm-chip' }, (n < 0 ? 'Started ' : 'Starts ') + (n === 0 ? 'today' : n === 1 ? 'tomorrow' : nice(t.start)));
+    return h('span', { class: 'tm-chip' }, (n < 0 ? 'Planned start ' : 'Starts ') + (n === 0 ? 'today' : n === 1 ? 'tomorrow' : nice(t.start)));
   }
   function dueChip(t) {
     if (!t.due) return null;
@@ -1072,7 +1101,8 @@
     const done = t.status === 'done';
     const arch = state.view === 'archived';
     const btn = (label, fn, cls) => h('button', { class: 'tm-btn small ' + (cls || ''), onclick: fn }, label);
-    return h('div', { class: 'tm-task ' + t.status + (matched ? '' : ' context'), style: 'margin-left:' + Math.min(depth, 5) * 26 + 'px', 'data-id': t.id },
+    // not the bare word "progress": Trilium's Bootstrap styles squash anything with that class into a thin bar
+    return h('div', { class: 'tm-task ' + (t.status === 'progress' ? 'begun' : t.status) + (matched ? '' : ' context'), style: 'margin-left:' + Math.min(depth, 5) * 26 + 'px', 'data-id': t.id },
       h('button', { class: 'tm-tick', title: done ? 'Reopen' : 'Complete', disabled: arch, onclick: () => done ? act('reopen', { id: t.id }, reopenedMsg) : complete(t) }, done ? '✓' : ''),
       arch ? null : done ? h('span', { class: 'tm-star gap', 'aria-hidden': 'true' }, '☆') : h('button', { class: 'tm-star' + (t.star ? ' on' : ''), 'aria-pressed': String(t.star), title: t.star ? 'Next action. Click to remove the star.' : 'Make this the next action', onclick: () => star(t, !t.star) }, t.star ? '★' : '☆'),
       h('div', { class: 'tm-main' },
@@ -1087,6 +1117,7 @@
           ...t.tags.map(c => h('span', { class: 'tm-chip' }, '#' + c)),
           done && t.done ? h('span', {}, 'Done ' + nice(t.done)) : null)),
       h('div', { class: 'tm-acts' },
+        arch ? null : t.status === 'open' ? btn('Start', () => start(t)) : t.status === 'waiting' ? btn('Resume', () => start(t)) : null,
         arch ? null : btn('+ Sub-task', () => { state.quick = ''; openForm(null, t.id); }),
         t.archived ? btn('Unarchive', () => act('archive', { id: t.id, on: false }))
           : arch ? null : btn('Archive', () => act('archive', { id: t.id, on: true }, () => 'Archived "' + t.title + '".'))));
@@ -1129,7 +1160,7 @@
       dueSection(),
       viewsBar(),
       h('div', { class: 'tm-row' },
-        tab('open', 'Open (' + count('open') + ')'), tab('active', 'Active (' + count('active') + ')', 'Started and not waiting on anything'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
+        tab('open', 'Open (' + count('open') + ')'), tab('active', 'Active (' + count('active') + ')', 'What you could work on now: in progress, or free to start'), tab('progress', 'In progress (' + count('progress') + ')'), tab('waiting', 'Waiting (' + count('waiting') + ')'), tab('done', 'Done'), tab('archived', 'Archived')),
       h('div', { class: 'tm-row tm-filters' },
         multiBox('contexts', 'contexts', 'All contexts'), multiBox('tags', 'tags', 'All tags'), dueFilter(), levelFilter('pri', 'Priority'), levelFilter('imp', 'Impact'),
         h('button', { type: 'button', class: 'tm-btn' + (state.star ? ' sel' : ''), 'data-filter': 'star', 'aria-pressed': String(state.star), title: 'Show only next actions', onclick: () => { state.star = !state.star; render(); } }, '★ Next actions'),
